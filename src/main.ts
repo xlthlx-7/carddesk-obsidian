@@ -4,7 +4,7 @@ import {legacyMetadata, splitFrontmatter} from './card-metadata';
 import {MaterialImports} from './material-import';
 import {supportedMaterial} from './material-types';
 import {CardTaskStore} from './card-task-store';
-import {CardTaskEngine} from './card-task-engine';
+import {SampleTaskEngine as CardTaskEngine} from './sample-task-engine';
 import {CardTaskModal} from './card-task-modal';
 import {previewMetadataMigration} from './metadata-migration';
 import {ChatView, CHAT_VIEW_TYPE} from './chat-view';

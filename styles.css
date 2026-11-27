@@ -116,3 +116,13 @@
 .carddesk-record-actions { flex-shrink:0; }
 .carddesk-recovery { margin:8px 0; padding:8px 12px; background:var(--background-secondary); border-radius:var(--radius-s); }
 @media(max-width:600px) { .carddesk-record-row { align-items:flex-start; flex-direction:column; } }
+
+.carddesk-sample-choice { display:flex; align-items:flex-start; gap:8px; margin:10px 0 4px; }
+.carddesk-sample-choice input { flex-shrink:0; margin-top:4px; }
+.carddesk-sample-card { padding:12px 0; border-bottom:1px solid var(--background-modifier-border); }
+.carddesk-sample-card > summary { font-weight:var(--font-semibold); cursor:pointer; }
+.carddesk-sample-body { margin:16px 0; overflow-wrap:anywhere; }
+.carddesk-sample-body .mermaid svg, .carddesk-sample-body .block-language-mermaid svg { max-width:100%; height:auto; }
+.carddesk-trial-feedback { margin-top:20px; padding-top:8px; border-top:1px solid var(--background-modifier-border); }
+.carddesk-trial-feedback button[aria-pressed="true"] { box-shadow:inset 0 0 0 2px var(--interactive-accent); }
+.carddesk-trial-summary { font-weight:var(--font-semibold); }

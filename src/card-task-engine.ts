@@ -15,7 +15,7 @@ export class CardTaskEngine {
  stop(id:string){this.running.get(id)?.abort();}
  stopAll(){for(const c of this.running.values())c.abort();}
  private async source(task:CardTask){if(task.preparingSource)throw Error('请先继续保存材料，再生成卡片');const f=this.app.vault.getAbstractFileByPath(task.source.path);if(!(f instanceof TFile)||await this.app.vault.read(f)!==task.source.text)throw Error('原文快照已变化或丢失，请恢复快照后继续；任务没有改写原文件');if(task.source.import){const original=this.app.vault.getAbstractFileByPath(task.source.import.assetPath);if(!(original instanceof TFile)||original.stat.size>30000000||binaryHash(await this.app.vault.readBinary(original))!==task.source.import.assetHash)throw Error('导入的原文件副本已变化或丢失，请先核对');}}
- private async request(task:CardTask,prompt:string,signal:AbortSignal):Promise<string>{
+ protected async request(task:CardTask,prompt:string,signal:AbortSignal):Promise<string>{
   const settings={...this.settings()};if(!settings.codexPath)throw Error('先在接页设置中配置已登录的 Codex 路径');if(prompt.length>140000)throw Error('本批上下文超过 140000 字符，请减少卡片或候选');if(signal.aborted)throw Error('已停止');
   return this.agent.run({executable:settings.codexPath,model:settings.model,prompt,signal,onText:()=>{}});
  }

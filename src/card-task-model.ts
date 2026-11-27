@@ -1,3 +1,4 @@
+import {binaryHash} from './material-hash';
 import {TaskPreferences,ExcludedUnit,QuoteRange,defaultPreferences,validatePreferences,validateQuotes,taskCardBody} from './task-options';
 import {MaterialProvenance,validateProvenance} from './material-types';
 import {safePath, Manifest, CardInfo} from './protocol-validator';
@@ -7,7 +8,11 @@ export interface TaskLink {targetId:string;text:string;reason:string;approved:bo
 export interface TaskCard {quotes?:QuoteRange[];id:string;sectionId:string;title:string;body:string;unitIds:number[];links:TaskLink[];mode:'create'|'skip'|'reuse';reusePath?:string;}
 export interface TaskCandidate {cardId:string;path:string;body:string;score:number;selected:boolean;kind?:'extends'|'prerequisite'|'example'|'duplicate'|'none';reason?:string;linkText?:string;approved?:boolean;}
 export interface TaskArtifact {path:string;text:string;}
-export interface CardTask {preferences?:TaskPreferences;excludedUnits?:ExcludedUnit[];schemaVersion:1;preparingSource?:true;id:string;title:string;focus:string;cardsRoot:string;searchRoot:string;source:{path:string;originalPath:string;text:string;import?:MaterialProvenance;};plan:TaskSection[];generated:string[];cards:TaskCard[];candidates:TaskCandidate[];searchWarnings:string[];artifacts:TaskArtifact[];written:string[];status:'draft'|'writing'|'complete';updatedAt:string;error:string;}
+export interface TaskSlot {id:string;sectionId:string;title:string;question:string;unitIds:number[];kind:'concept'|'example'|'reasoning'|'boundary'|'overview';}
+export interface TrialStandard {route:'sample'|'direct';signature:string;examples:TaskCard[];}
+export interface TrialRevision {preferences:TaskPreferences;focus:string;plan:TaskSection[];excludedUnits?:ExcludedUnit[];cards:TaskCard[];generated:string[];trial:Omit<TrialWorkflow,'previous'|'approval'>;}
+export interface TrialWorkflow {revision:number;slots:TaskSlot[];sampleIds:string[];feedback:string;style:'normal'|'concise';relations:'pending'|'suggested'|'skipped';approval?:TrialStandard;previous?:TrialRevision;}
+export interface CardTask {trial?:TrialWorkflow;preferences?:TaskPreferences;excludedUnits?:ExcludedUnit[];schemaVersion:1|2;preparingSource?:true;id:string;title:string;focus:string;cardsRoot:string;searchRoot:string;source:{path:string;originalPath:string;text:string;import?:MaterialProvenance;};plan:TaskSection[];generated:string[];cards:TaskCard[];candidates:TaskCandidate[];searchWarnings:string[];artifacts:TaskArtifact[];written:string[];status:'draft'|'writing'|'complete';updatedAt:string;error:string;}
 const idPattern=/^[a-zA-Z0-9-]{1,80}$/;
 export function taskJson(text:string):any {return JSON.parse(text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}
 export function bounded(value:unknown,label:string,max:number,empty=false):asserts value is string {
@@ -55,13 +60,15 @@ export function parseTaskBatch(text:string,section:TaskSection,prior:TaskCard[],
 export function taskEntryPath(task:CardTask){return task.cardsRoot+'/'+task.id+'/入口.md';}
 export function taskCardPath(task:CardTask,card:TaskCard){return card.mode==='reuse'?card.reusePath!:task.cardsRoot+'/'+task.id+'/'+card.id+'.md';}
 export function validateTask(raw:unknown):CardTask {
- const t=raw as CardTask;if(!t||t.schemaVersion!==1||typeof t.id!=='string'||!idPattern.test(t.id)||!safePath(t.cardsRoot)||!(t.searchRoot===''||safePath(t.searchRoot)))throw Error('拆卡任务格式或目录无效');
+ const t=raw as CardTask;if(!t||![1,2].includes(t.schemaVersion)||typeof t.id!=='string'||!idPattern.test(t.id)||!safePath(t.cardsRoot)||!(t.searchRoot===''||safePath(t.searchRoot)))throw Error('拆卡任务格式或目录无效');
  plainLabel(t.title,'任务标题');bounded(t.focus,'整理重点',1000,true);if(!t.source||t.source.path!=='Sources/Carddesk/'+t.id+'.md')throw Error('任务来源快照路径无效');bounded(t.source.originalPath,'原文件路径',1000,true);const units=sourceUnits(t.source.text),preferences=taskPreferences(t);if(preferences.scope==='focus')bounded(t.focus,'指定问题',1000);if(t.source.import)validateProvenance(t.source.import,t.source.text);
  if(!Array.isArray(t.plan)||!Array.isArray(t.generated)||!Array.isArray(t.cards)||!Array.isArray(t.candidates)||!Array.isArray(t.artifacts)||!Array.isArray(t.written)||!Array.isArray(t.searchWarnings)||t.cards.length>30||t.candidates.length>90||t.artifacts.length>32)throw Error('拆卡任务内容或上限无效');
  if(t.excludedUnits!==undefined&&!Array.isArray(t.excludedUnits))throw Error('略过片段记录无效');if(!t.plan.length&&t.excludedUnits?.length)throw Error('没有结构时不能保留略过片段');
  if(t.plan.length){const checked=parseTaskStructure(JSON.stringify({sections:t.plan,excludedUnits:t.excludedUnits}),units,preferences).plan;if(checked.some((s,i)=>s.id!==t.plan[i].id))throw Error('结构编号无效');}
+ if(t.schemaVersion===2)validateTrial(t);else if(t.trial!==undefined)throw Error('旧任务不能包含试拆状态');
  const pids=new Set(t.plan.map(s=>s.id));if(t.generated.some(id=>!pids.has(id))||new Set(t.generated).size!==t.generated.length)throw Error('批次记录无效');
- const ids=new Set<string>();for(const c of t.cards){if(ids.has(c.id))throw Error('卡片编号重复');ids.add(c.id);const section=t.plan.find(s=>s.id===c.sectionId);if(!section||!t.generated.includes(c.sectionId)||!new RegExp('^'+section.id+'-c([1-9]|10)$').test(c.id))throw Error('卡片不属于已完成批次');plainLabel(c.title,'卡片标题');bounded(c.body,'卡片正文',preferences.mode==='outline'?1000:4000,preferences.mode==='excerpt');unitIds(c.unitIds,new Set(section.unitIds));if(!['create','skip','reuse'].includes(c.mode)||c.mode==='reuse'&&(!safePath(c.reusePath)||!c.reusePath.endsWith('.md')))throw Error('卡片处理方式无效');if(!Array.isArray(c.links)||c.links.length>8)throw Error('卡片关联无效');if(preferences.mode==='excerpt'){validateQuotes(c.quotes,c.unitIds,units,t.source.text);bounded(taskCardBody(t.source.text,c),'摘录与说明',4000);}else if(c.quotes!==undefined)throw Error('摘录与模式不一致');}
+ const ids=new Set<string>();for(const c of t.cards){if(ids.has(c.id))throw Error('卡片编号重复');ids.add(c.id);const section=t.plan.find(s=>s.id===c.sectionId);if(!section||t.schemaVersion===1&&!t.generated.includes(c.sectionId)||!new RegExp('^'+section.id+'-c([1-9]|10)$').test(c.id))throw Error('卡片不属于已完成批次');plainLabel(c.title,'卡片标题');bounded(c.body,'卡片正文',preferences.mode==='outline'?1000:4000,preferences.mode==='excerpt');unitIds(c.unitIds,new Set(section.unitIds));if(t.trial){const slot=t.trial.slots.find(s=>s.id===c.id);if(!slot||!sameIds(c.unitIds,slot.unitIds))throw Error('卡片来源与固定计划不符');}if(!['create','skip','reuse'].includes(c.mode)||c.mode==='reuse'&&(!safePath(c.reusePath)||!c.reusePath.endsWith('.md')))throw Error('卡片处理方式无效');if(!Array.isArray(c.links)||c.links.length>8)throw Error('卡片关联无效');if(preferences.mode==='excerpt'){validateQuotes(c.quotes,c.unitIds,units,t.source.text);bounded(taskCardBody(t.source.text,c),'摘录与说明',4000);}else if(c.quotes!==undefined)throw Error('摘录与模式不一致');}
+ if(t.trial&&!sameIds(t.generated,completedSections(t)))throw Error('主题进度与已生成卡片不符');
  for(const id of t.generated){const cards=t.cards.filter(c=>c.sectionId===id),section=t.plan.find(s=>s.id===id)!;if(cards.length!==section.count)throw Error('已完成批次的卡片数不一致');const covered=new Set(cards.flatMap(c=>c.unitIds));if(section.unitIds.some(id=>!covered.has(id)))throw Error('已完成批次遗漏来源片段');}
  for(const c of t.cards)for(const l of c.links){if(!ids.has(l.targetId)||l.targetId===c.id||typeof l.approved!=='boolean')throw Error('内部关联无效');plainLabel(l.text,'链接文字');bounded(l.reason,'关联理由',500);}
  const pairs=new Set<string>();for(const c of t.candidates){const pair=c.cardId+'|'+c.path;if(!ids.has(c.cardId)||!safePath(c.path)||!c.path.endsWith('.md')||pairs.has(pair)||typeof c.selected!=='boolean'||!Number.isFinite(c.score))throw Error('候选关联无效');pairs.add(pair);bounded(c.body,'候选正文',12000);if(c.kind!==undefined&&!['extends','prerequisite','example','duplicate','none'].includes(c.kind))throw Error('候选关系类型无效');if(c.reason!==undefined)bounded(c.reason,'关系依据',500);if(c.linkText!==undefined)plainLabel(c.linkText,'关联入口');if(c.approved!==undefined&&typeof c.approved!=='boolean')throw Error('关联确认无效');}
@@ -77,7 +84,7 @@ export function newTask(title:string,text:string,originalPath:string,cardsRoot:s
 }
 export interface BuiltTask {artifacts:TaskArtifact[];manifest:Manifest;cards:Map<string,CardInfo>;}
 export function buildTask(task:CardTask):BuiltTask {
- const t=validateTask(task);if(!t.plan.length||t.generated.length!==t.plan.length)throw Error('请先完成所有批次');
+ const t=validateTask(task);if(t.trial&&(!t.trial.approval||t.trial.relations==='pending'))throw Error('请先确认拆法并完成或明确跳过卡片关联建议');if(!t.plan.length||t.generated.length!==t.plan.length)throw Error('请先完成所有批次');
  const selected=t.cards.filter(c=>c.mode!=='skip');if(!selected.length)throw Error('至少保留或复用一张卡片');
  const units=sourceUnits(t.source.text),cards=new Map<string,CardInfo>(),artifacts:TaskArtifact[]=[];const source=t.source.path;
  const add=(path:string,id:string,role:string,title:string,body:string,locator:string,targets:string[])=>{
@@ -105,4 +112,51 @@ export function keywordTerms(text:string):string[]{
  const terms=text.toLowerCase().match(/[a-z0-9]{2,}|[\u3400-\u9fff]{2,}/g)??[],out:string[]=[];
  for(const term of terms){if(/^[a-z0-9]/.test(term))out.push(term);else for(let i=0;i<term.length-1;i++)out.push(term.slice(i,i+2));}
  return [...new Set(out)].filter(t=>!['可以','一个','什么','我们','这个','以及','如何','需要','通过','进行','这些','就是','的是'].includes(t)).slice(0,48);
+}
+
+
+const sameIds=(a:(string|number)[],b:(string|number)[])=>a.length===b.length&&a.every(x=>b.includes(x));
+export function completedSections(t:Pick<CardTask,'plan'|'cards'>):string[]{return t.plan.filter(s=>t.cards.filter(c=>c.sectionId===s.id).length===s.count).map(s=>s.id);}
+export function newSampleTask(...args:Parameters<typeof newTask>):CardTask {
+ const task=newTask(...args);task.schemaVersion=2;task.trial={revision:1,slots:[],sampleIds:[],feedback:'',style:'normal',relations:'pending'};return validateTask(task);
+}
+export function parseSlotStructure(text:string,t:CardTask):{plan:TaskSection[];excludedUnits:ExcludedUnit[];slots:TaskSlot[]}{
+ const raw=taskJson(text);if(!Array.isArray(raw.sections))throw Error('缺少主题结构');
+ for(const section of raw.sections)if(!Array.isArray(section.cards)||!section.cards.length||section.cards.length>10)throw Error('每主题需规划1～10张卡');
+ const structure=parseTaskStructure(JSON.stringify({sections:raw.sections.map((s:any)=>({...s,count:s.cards.length})),excludedUnits:raw.excludedUnits}),sourceUnits(t.source.text),taskPreferences(t));
+ const slots:TaskSlot[]=[];for(const [i,s] of structure.plan.entries()){
+  const covered=new Set<number>();for(const [j,c] of raw.sections[i].cards.entries()){
+   plainLabel(c.title,'计划卡片标题');plainLabel(c.question,'计划卡片问题',500);unitIds(c.unitIds,new Set(s.unitIds));if(!['concept','example','reasoning','boundary','overview'].includes(c.kind))throw Error('计划卡片类型无效');c.unitIds.forEach((id:number)=>covered.add(id));slots.push({id:s.id+'-c'+(j+1),sectionId:s.id,title:c.title,question:c.question,unitIds:c.unitIds,kind:c.kind});
+  }if(s.unitIds.some(id=>!covered.has(id)))throw Error('卡片计划遗漏主题来源片段');
+ }return {...structure,slots};
+}
+export function defaultSampleIds(slots:TaskSlot[]):string[]{
+ if(!slots.length)return [];const first=slots.find(s=>s.kind==='concept')??slots[0];const second=slots.find(s=>s.sectionId!==first.sectionId&&s.kind!==first.kind)??slots.find(s=>s.sectionId!==first.sectionId)??slots.find(s=>s.id!==first.id&&s.kind!==first.kind)??slots.find(s=>s.id!==first.id);return [first.id,...(second?[second.id]:[])];
+}
+export function trialSignature(t:CardTask,examples:TaskCard[]):string {
+ const flow=t.trial!;const value=JSON.stringify({source:t.source,preferences:taskPreferences(t),focus:t.focus,plan:t.plan,excludedUnits:t.excludedUnits??[],revision:flow.revision,slots:flow.slots,sampleIds:flow.sampleIds,feedback:flow.feedback,style:flow.style,examples});return binaryHash(new TextEncoder().encode(value).buffer as ArrayBuffer);
+}
+export function trialRevision(t:CardTask):TrialRevision {
+ const {previous,approval,...trial}=t.trial!;return JSON.parse(JSON.stringify({preferences:taskPreferences(t),focus:t.focus,plan:t.plan,excludedUnits:t.excludedUnits,cards:t.cards,generated:t.generated,trial}));
+}
+function validateTrial(t:CardTask):void {
+ const f=t.trial;if(!f||!Number.isSafeInteger(f.revision)||f.revision<1||!Array.isArray(f.slots)||f.slots.length>30||!Array.isArray(f.sampleIds)||f.sampleIds.length>2||new Set(f.sampleIds).size!==f.sampleIds.length||!['normal','concise'].includes(f.style)||!['pending','suggested','skipped'].includes(f.relations))throw Error('试拆状态无效');bounded(f.feedback,'试拆补充要求',1000,true);
+ const seen=new Set<string>();for(const section of t.plan){const slots=f.slots.filter(s=>s.sectionId===section.id);if(slots.length!==section.count)throw Error('卡片计划与主题数量不符');const covered=new Set<number>();for(const [i,s] of slots.entries()){if(s.id!==section.id+'-c'+(i+1)||seen.has(s.id))throw Error('计划卡片身份无效');seen.add(s.id);plainLabel(s.title,'计划标题');plainLabel(s.question,'计划问题',500);unitIds(s.unitIds,new Set(section.unitIds));s.unitIds.forEach(id=>covered.add(id));if(!['concept','example','reasoning','boundary','overview'].includes(s.kind))throw Error('计划卡片类型无效');}if(section.unitIds.some(id=>!covered.has(id)))throw Error('计划遗漏来源片段');}
+ if(seen.size!==f.slots.length||f.sampleIds.some(id=>!seen.has(id)))throw Error('试拆选择不在计划中');
+ if(!f.approval){if(t.cards.some(c=>!f.sampleIds.includes(c.id))||t.status!=='draft'||t.artifacts.length||t.written.length||f.relations!=='pending')throw Error('尚未确认拆法，不能批量生成、关联或写入');if(t.cards.some(c=>c.links.length||c.mode!=='create'))throw Error('样卡阶段不能配置关联或复用');}
+ else {
+  const a=f.approval;if(!['sample','direct'].includes(a.route)||!Array.isArray(a.examples)||a.examples.length>2||a.route==='direct'&&a.examples.length||a.route==='sample'&&(!f.sampleIds.length||!sameIds(a.examples.map(c=>c.id),f.sampleIds)))throw Error('拆法确认记录无效');
+  if(a.signature!==trialSignature(t,a.examples))throw Error('已确认拆法与当前设置不符');
+  if(a.examples.some(c=>!t.cards.some(other=>other.id===c.id)))throw Error('已确认样卡丢失');
+  if(a.examples.length)validateTask({...t,cards:a.examples,generated:completedSections({...t,cards:a.examples}),candidates:[],artifacts:[],written:[],status:'draft',trial:{...f,approval:undefined,previous:undefined,relations:'pending'}});
+ }
+ if(f.relations!=='pending'&&t.cards.length!==f.slots.length)throw Error('卡片未完成，不能完成关联阶段');
+ if(f.previous){const old=f.previous;if(!old.trial||'previous' in old.trial||'approval' in old.trial)throw Error('上一轮试拆不能嵌套历史或确认记录');validateTask({...t,preferences:old.preferences,focus:old.focus,plan:old.plan,excludedUnits:old.excludedUnits,cards:old.cards,generated:old.generated,candidates:[],artifacts:[],written:[],status:'draft',trial:old.trial});}
+}
+export function parseSlotCards(text:string,t:CardTask,selected:TaskSlot[]):TaskCard[]{
+ const raw=taskJson(text);if(!Array.isArray(raw.cards)||raw.cards.length!==selected.length)throw Error('返回数量与待生成卡片不符');
+ const seen=new Set<string>();const cards:TaskCard[]=raw.cards.map((c:any)=>{const slot=selected.find(s=>s.id===c.id);if(!slot||seen.has(c.id))throw Error('返回了重复或未请求的卡片编号');seen.add(c.id);
+  if(!Array.isArray(c.unitIds)||!sameIds(c.unitIds,slot.unitIds))throw Error('返回卡片来源与计划不符');if(!Array.isArray(c.links)||c.links.length)throw Error('生成正文时暂不配置关联，完整生成后另行建议');
+  const section={id:slot.sectionId,title:slot.title,question:slot.question,count:1,unitIds:slot.unitIds};const parsed=parseTaskBatch(JSON.stringify({cards:[c]}),section,[],{preferences:taskPreferences(t),source:t.source.text})[0];return {...parsed,id:slot.id};
+ });return selected.map(slot=>cards.find(c=>c.id===slot.id)!);
 }
