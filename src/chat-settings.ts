@@ -2,11 +2,13 @@ import {App, Plugin, PluginSettingTab, Setting} from 'obsidian';
 import {ChatSettings} from './chat-model';
 import {safePath} from './protocol-validator';
 export interface AdvancedTool {name:string;description:string;run:()=>void;}
-export interface SettingsTools {enabled:()=>boolean;saveEnabled:(v:boolean)=>Promise<void>;tools:AdvancedTool[];}
+export interface SettingsTools {installer?:()=>void;enabled:()=>boolean;saveEnabled:(v:boolean)=>Promise<void>;tools:AdvancedTool[];}
 export class ChatSettingsTab extends PluginSettingTab {
  constructor(app:App,plugin:Plugin,private get:()=>ChatSettings,private save:(s:ChatSettings)=>Promise<void>,private tools?:SettingsTools){super(app,plugin);}
  display():void {
-  const el=this.containerEl;el.empty();el.createEl('h2',{text:'接页 · Codex 聊天'});
+  const el=this.containerEl;el.empty();el.createEl('h2',{text:'接页 Carddesk'});
+  if(this.tools?.installer)new Setting(el).setName('多库安装与更新').setDesc('选择其他Vault，只更新接页程序，保留各库自己的配置和阅读数据。').addButton(b=>b.setButtonText('选择 Vault').onClick(()=>this.tools!.installer!()));
+  el.createEl('h3',{text:'Codex 聊天与拆卡'});
   el.createEl('p',{text:'先在终端安装并登录 Codex CLI。聊天会把你选中的笔记与历史对话发送给 Codex 的模型服务，不是离线模型。不会把整个 Vault 交给 Agent。'});
   const value={...this.get()};
   new Setting(el).setName('Codex 可执行文件').setDesc('绝对路径，不填命令参数。终端用 command -v codex 或 where codex 查找。').addText(t=>t.setValue(value.codexPath).onChange(v=>value.codexPath=v.trim()));

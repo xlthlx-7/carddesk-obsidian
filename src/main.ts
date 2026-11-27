@@ -1,3 +1,4 @@
+import {VaultInstallerModal} from './vault-installer-modal';
 import {ReadingRecordsModal} from './reading-records';
 import {EditDraft} from './edit-drafts';
 import {legacyMetadata, splitFrontmatter} from './card-metadata';
@@ -104,7 +105,9 @@ export default class CarddeskPlugin extends Plugin {
   const checkPackage=()=>{void selectPackage(this.app,async path=>{const file=this.app.vault.getAbstractFileByPath(path);if(!(file instanceof TFile))throw Error('入口不存在');await (await this.newView()).openRoot(file);});};
   this.addCommand({id:'export-agent-instructions',name:'导出 Agent 说明',checkCallback:checking=>{if(!advanced())return false;if(!checking)exportInstructions();return true;}});
   this.addCommand({id:'check-agent-package',name:'检查 Agent 卡片包',checkCallback:checking=>{if(!advanced())return false;if(!checking)checkPackage();return true;}});
-  this.addSettingTab(new ChatSettingsTab(this.app,this,()=>this.agent.settings,async settings=>{const previous=this.agent.settings;this.agent.settings=settings;try{await persist();}catch(e){this.agent.settings=previous;throw e;}},{enabled:advanced,saveEnabled:v=>this.store.setAdvancedCommands(v),tools:[
+  let installerModal:VaultInstallerModal|null=null;
+  const openInstaller=()=>{if(installerModal){new Notice('多库安装窗口已打开');return;}installerModal=new VaultInstallerModal(this.app,this.manifest.dir,()=>{installerModal=null;});installerModal.open();};
+  this.addSettingTab(new ChatSettingsTab(this.app,this,()=>this.agent.settings,async settings=>{const previous=this.agent.settings;this.agent.settings=settings;try{await persist();}catch(e){this.agent.settings=previous;throw e;}},{installer:openInstaller,enabled:advanced,saveEnabled:v=>this.store.setAdvancedCommands(v),tools:[
    {name:'导出 Agent 说明',description:'供外部 Codex / Claude Code 等工具拆卡使用。插件内整理不需要导出。',run:exportInstructions},
    {name:'检查 Agent 卡片包',description:'校验外部 Agent 生成的文件包，检查后再打开阅读入口。',run:checkPackage},
    {name:'整理旧卡片属性',description:'先打开旧卡；预览把 Sources / Raw / Updated 移入顶部属性，确认后备份并转换。',run:migrateCurrent},

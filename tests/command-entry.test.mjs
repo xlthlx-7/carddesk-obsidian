@@ -7,7 +7,7 @@ export const defaultAgentState=()=>({settings:{codexPath:'',model:'',cards:'Card
 export class ChatSettingsTab{constructor(app,p,get,save,tools){this.tools=tools;}};
 export class SampleTaskEngine{stopAll(){}};export class CardTaskStore{};export class CardTaskEngine{constructor(){}stopAll(){}};export class MaterialImports{stopAll(){}};
 export const supportedMaterial=ext=>['md','pdf','png'].includes(ext);
-export class CardTaskModal{constructor(app,engine,open,end,file){this.file=file;globalThis.entryTasks.push(this);}open(){}};
+export class VaultInstallerModal{open(){}};export class CardTaskModal{constructor(app,engine,open,end,file){this.file=file;globalThis.entryTasks.push(this);}open(){}};
 export class ReadingRecordsModal{constructor(app,store,current){this.current=current;globalThis.entryRecords.push(this);}open(){}};
 export class InstructionModal{open(){globalThis.entryTools.push('export');}};export const selectPackage=()=>globalThis.entryTools.push('check');export const previewMetadataMigration=()=>globalThis.entryTools.push('migrate');
 export const legacyMetadata=body=>body.includes('Sources:');export const splitFrontmatter=text=>({body:text});export const ask=async()=>null;
