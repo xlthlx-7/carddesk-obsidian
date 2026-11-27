@@ -1,3 +1,4 @@
+import {AgentMetadata,ProviderIdentity,validateIdentity,validateMetadata} from './agent-provider';
 import {binaryHash} from './material-hash';
 import {TaskPreferences,ExcludedUnit,QuoteRange,defaultPreferences,validatePreferences,validateQuotes,taskCardBody} from './task-options';
 import {MaterialProvenance,validateProvenance} from './material-types';
@@ -12,7 +13,9 @@ export interface TaskSlot {id:string;sectionId:string;title:string;question:stri
 export interface TrialStandard {route:'sample'|'direct';signature:string;examples:TaskCard[];}
 export interface TrialRevision {preferences:TaskPreferences;focus:string;plan:TaskSection[];excludedUnits?:ExcludedUnit[];cards:TaskCard[];generated:string[];trial:Omit<TrialWorkflow,'previous'|'approval'>;}
 export interface TrialWorkflow {revision:number;slots:TaskSlot[];sampleIds:string[];feedback:string;style:'normal'|'concise';relations:'pending'|'suggested'|'skipped';approval?:TrialStandard;previous?:TrialRevision;}
-export interface CardTask {trial?:TrialWorkflow;preferences?:TaskPreferences;excludedUnits?:ExcludedUnit[];schemaVersion:1|2;preparingSource?:true;id:string;title:string;focus:string;cardsRoot:string;searchRoot:string;source:{path:string;originalPath:string;text:string;import?:MaterialProvenance;};plan:TaskSection[];generated:string[];cards:TaskCard[];candidates:TaskCandidate[];searchWarnings:string[];artifacts:TaskArtifact[];written:string[];status:'draft'|'writing'|'complete';updatedAt:string;error:string;}
+export interface TaskInference {at:string;provider:AgentMetadata;status:'pending'|'complete'|'error';}
+export interface TaskAI {approved:ProviderIdentity;history:TaskInference[];}
+export interface CardTask {ai?:TaskAI;trial?:TrialWorkflow;preferences?:TaskPreferences;excludedUnits?:ExcludedUnit[];schemaVersion:1|2;preparingSource?:true;id:string;title:string;focus:string;cardsRoot:string;searchRoot:string;source:{path:string;originalPath:string;text:string;import?:MaterialProvenance;};plan:TaskSection[];generated:string[];cards:TaskCard[];candidates:TaskCandidate[];searchWarnings:string[];artifacts:TaskArtifact[];written:string[];status:'draft'|'writing'|'complete';updatedAt:string;error:string;}
 const idPattern=/^[a-zA-Z0-9-]{1,80}$/;
 export function taskJson(text:string):any {return JSON.parse(text.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}
 export function bounded(value:unknown,label:string,max:number,empty=false):asserts value is string {
@@ -60,7 +63,8 @@ export function parseTaskBatch(text:string,section:TaskSection,prior:TaskCard[],
 export function taskEntryPath(task:CardTask){return task.cardsRoot+'/'+task.id+'/入口.md';}
 export function taskCardPath(task:CardTask,card:TaskCard){return card.mode==='reuse'?card.reusePath!:task.cardsRoot+'/'+task.id+'/'+card.id+'.md';}
 export function validateTask(raw:unknown):CardTask {
- const t=raw as CardTask;if(!t||![1,2].includes(t.schemaVersion)||typeof t.id!=='string'||!idPattern.test(t.id)||!safePath(t.cardsRoot)||!(t.searchRoot===''||safePath(t.searchRoot)))throw Error('拆卡任务格式或目录无效');
+ const t=raw as CardTask;if(t?.ai){validateIdentity(t.ai.approved);if(!Array.isArray(t.ai.history)||t.ai.history.length>300)throw Error('AI 调用记录无效或过多');for(const r of t.ai.history){if(!r||typeof r.at!=='string'||r.at.length>100||!['pending','complete','error'].includes(r.status))throw Error('AI 调用状态无效');validateMetadata(r.provider);}}
+if(!t||![1,2].includes(t.schemaVersion)||typeof t.id!=='string'||!idPattern.test(t.id)||!safePath(t.cardsRoot)||!(t.searchRoot===''||safePath(t.searchRoot)))throw Error('拆卡任务格式或目录无效');
  plainLabel(t.title,'任务标题');bounded(t.focus,'整理重点',1000,true);if(!t.source||t.source.path!=='Sources/Carddesk/'+t.id+'.md')throw Error('任务来源快照路径无效');bounded(t.source.originalPath,'原文件路径',1000,true);const units=sourceUnits(t.source.text),preferences=taskPreferences(t);if(preferences.scope==='focus')bounded(t.focus,'指定问题',1000);if(t.source.import)validateProvenance(t.source.import,t.source.text);
  if(!Array.isArray(t.plan)||!Array.isArray(t.generated)||!Array.isArray(t.cards)||!Array.isArray(t.candidates)||!Array.isArray(t.artifacts)||!Array.isArray(t.written)||!Array.isArray(t.searchWarnings)||t.cards.length>30||t.candidates.length>90||t.artifacts.length>32)throw Error('拆卡任务内容或上限无效');
  if(t.excludedUnits!==undefined&&!Array.isArray(t.excludedUnits))throw Error('略过片段记录无效');if(!t.plan.length&&t.excludedUnits?.length)throw Error('没有结构时不能保留略过片段');

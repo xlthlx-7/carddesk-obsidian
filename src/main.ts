@@ -9,7 +9,8 @@ import {SampleTaskEngine as CardTaskEngine} from './sample-task-engine';
 import {CardTaskModal} from './card-task-modal';
 import {previewMetadataMigration} from './metadata-migration';
 import {ChatView, CHAT_VIEW_TYPE} from './chat-view';
-import {CodexAgent} from './codex-agent';
+import {ProviderAgent} from './api-agent';
+import {AgentSecrets} from './agent-secrets';
 import {AgentState, defaultAgentState, validateAgentState} from './chat-model';
 import {ChatSettingsTab} from './chat-settings';
 import {MarkdownView, Modal, Notice, Plugin, TFile} from 'obsidian';
@@ -23,12 +24,14 @@ export default class CarddeskPlugin extends Plugin {
  private agent!:AgentState;
  private tasks!:CardTaskEngine;
  private materials!:MaterialImports;
+ private secrets!:AgentSecrets;
  async onload():Promise<void>{
   this.store=new PathStore(data=>this.saveData(data),error=>new Notice('接页保存失败（原数据未主动覆盖）：'+String(error)));
   try{this.store.load(await this.loadData());}catch(error){this.store.blocked=true;new Notice('接页无法读取保存数据：'+String(error));}
   this.agent=validateAgentState(this.store.data.agent??defaultAgentState());
   const persist=()=>this.store.setAgent(this.agent);
-  this.registerView(CHAT_VIEW_TYPE,leaf=>new ChatView(leaf,()=>this.agent,persist,new CodexAgent()));
+  this.secrets=new AgentSecrets(this.app);const modelAgent=new ProviderAgent(this.secrets);
+  this.registerView(CHAT_VIEW_TYPE,leaf=>new ChatView(leaf,()=>this.agent,persist,modelAgent));
   const openChat=async(primary='',choices:string[]=[])=>{
    let leaf=this.app.workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0];
    if(!leaf){leaf=this.app.workspace.getRightLeaf(false)!;if(!leaf)throw Error('无法打开聊天侧栏');await leaf.setViewState({type:CHAT_VIEW_TYPE,active:true});}
@@ -50,8 +53,8 @@ export default class CarddeskPlugin extends Plugin {
    },{discuss:(file,choices)=>openChat(file.path,choices),persistDraft:d=>this.store.setDraft(d),discardDraft:id=>this.store.deleteDraft(id),drafts:()=>this.store.data.drafts??[],restoreDraft:(id,draft)=>recoverDraft(draft,view,id),relink:id=>chooseRelink(view,id)});return view;
   });
   const safe=(work:()=>Promise<unknown>)=>{void work().catch(error=>new Notice('接页：'+String(error)));};
-  this.tasks=new CardTaskEngine(this.app,new CardTaskStore(this.app),new CodexAgent(),()=>this.agent.settings);
-  this.materials=new MaterialImports(this.app,new CodexAgent(),()=>this.agent.settings);
+  this.tasks=new CardTaskEngine(this.app,new CardTaskStore(this.app),modelAgent,()=>this.agent.settings);
+  this.materials=new MaterialImports(this.app,modelAgent,()=>this.agent.settings);
   let taskModal:CardTaskModal|null=null;
   const openTasks=(file?:TFile)=>{if(taskModal){new Notice('知识整理窗口已打开，请先完成或关闭当前窗口');return;}taskModal=new CardTaskModal(this.app,this.tasks,async f=>{await (await this.newView()).openRoot(f);},()=>{taskModal=null;},file,this.materials);taskModal.open();};
   const organize=()=>{const file=currentFile();openTasks(file&&supportedMaterial(file.extension)?file:undefined);};
@@ -112,7 +115,7 @@ export default class CarddeskPlugin extends Plugin {
    {name:'检查 Agent 卡片包',description:'校验外部 Agent 生成的文件包，检查后再打开阅读入口。',run:checkPackage},
    {name:'整理旧卡片属性',description:'先打开旧卡；预览把 Sources / Raw / Updated 移入顶部属性，确认后备份并转换。',run:migrateCurrent},
    {name:'恢复编辑草稿',description:'找回尚未保存的内容；原卡缺失时也可以复制草稿。',run:restoreDrafts}
-  ]}));
+  ]},{secrets:this.secrets,agent:modelAgent}));
   this.app.workspace.onLayoutReady(inspectCurrent);
   this.registerEvent(this.app.workspace.on('active-leaf-change',inspectCurrent));
   this.registerEvent(this.app.metadataCache.on('changed',file=>{if(currentFile()?.path===file.path)inspectCurrent();}));
@@ -127,5 +130,5 @@ export default class CarddeskPlugin extends Plugin {
  }
  private async newView():Promise<ReadingView>{const leaf=this.app.workspace.getLeaf('tab');await leaf.setViewState({type:VIEW_TYPE,active:true});return leaf.view as ReadingView;}
  private async openSnapshot(s:Snapshot):Promise<void>{await (await this.newView()).restore(s);}
- onunload():void {this.tasks?.stopAll();this.materials?.stopAll();this.app.workspace.detachLeavesOfType(CHAT_VIEW_TYPE);this.app.workspace.detachLeavesOfType(VIEW_TYPE);void this.store.flush().catch(()=>{});}
+ onunload():void {this.secrets?.dispose();this.tasks?.stopAll();this.materials?.stopAll();this.app.workspace.detachLeavesOfType(CHAT_VIEW_TYPE);this.app.workspace.detachLeavesOfType(VIEW_TYPE);void this.store.flush().catch(()=>{});}
 }

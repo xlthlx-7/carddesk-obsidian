@@ -2,7 +2,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {b
 const host=`export class TFile{constructor(path){this.path=path;this.extension=path.split('.').pop();this.stat={size:10};}};export class MarkdownView{};export class Modal{};export class Notice{constructor(message){globalThis.entryNotices.push(message);}};
 export class Plugin{commands=[];views={};tabs=[];constructor(app){this.app=app;}async loadData(){return globalThis.entryData;}async saveData(v){globalThis.entrySaved=v;}registerView(id,fn){this.views[id]=fn;}addCommand(c){this.commands.push(c);}addSettingTab(t){this.tabs.push(t);}registerEvent(){}};
 globalThis.entryHost={TFile,MarkdownView};`;
-const stubs=`export const CHAT_VIEW_TYPE='chat',VIEW_TYPE='read';export class ReadingView{snapshot(){return globalThis.entrySnapshot??null;}};export class ChatView{constructor(){}async setContext(...args){globalThis.entryContexts.push(args);}};export class CodexAgent{};
+const stubs=`export const CHAT_VIEW_TYPE='chat',VIEW_TYPE='read';export class ReadingView{snapshot(){return globalThis.entrySnapshot??null;}};export class ChatView{constructor(){}async setContext(...args){globalThis.entryContexts.push(args);}};export class CodexAgent{};export class ProviderAgent{};export class AgentSecrets{};
 export const defaultAgentState=()=>({settings:{codexPath:'',model:'',cards:'Cards/Chat'},sessions:[],activeId:null});export const validateAgentState=a=>a;
 export class ChatSettingsTab{constructor(app,p,get,save,tools){this.tools=tools;}};
 export class SampleTaskEngine{stopAll(){}};export class CardTaskStore{};export class CardTaskEngine{constructor(){}stopAll(){}};export class MaterialImports{stopAll(){}};

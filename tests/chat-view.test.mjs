@@ -82,3 +82,7 @@ test('closing during draft preparation makes no hidden model request',async()=>{
  let calls=0,release;const gate=new Promise(r=>release=r);const {view,state}=setup({run:async()=>{calls++;return '';}});await view.onOpen();await view.setContext('原卡.md',[]);
  const answer={id:'answer',role:'assistant',text:'回答',status:'complete'};state.sessions[0].messages.push({id:'u',role:'user',text:'问题',status:'complete',contexts:[{path:'原卡.md',body:'正文'}]},answer);view.app.vault.read=async()=>{await gate;return '正文';};const making=view.makeDraft(answer,'回答');await view.onClose();release();await making;assert.equal(calls,0);
 });
+test('API chat freezes the selected service before reading contexts and persists model metadata',async()=>{
+ let request;const {view,state}=setup({run:async r=>{request=r;r.onMetadata({kind:'compatible',endpoint:'https://api.example/v1',model:'model-a',usage:{inputTokens:2,outputTokens:1}});return 'API回答';}});state.settings={codexPath:'',model:'model-a',cards:'Cards/Chat',connection:'compatible',api:{baseUrl:'https://api.example/v1',keyRef:'key-reference',visionModel:'',images:false,timeoutMs:180000,maxOutputTokens:4096}};
+ await view.onOpen();await view.setContext('原卡.md',[]);view.app.vault.read=async()=>{state.settings.model='model-b';return '正文';};view.input='问题';await view.send();assert.equal(request.settings.model,'model-a');assert.equal(state.sessions[0].messages[1].provider.model,'model-a');assert.match(view.contentEl.textContent,/model-a/);await view.onClose();
+});

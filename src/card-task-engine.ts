@@ -1,7 +1,7 @@
 import {TaskPreferences,validatePreferences,preferencesPrompt,taskCardBody} from './task-options';
 import {binaryHash} from './material-hash';
 import {App, TFile} from 'obsidian';
-import {AgentAdapter} from './codex-agent';
+import {AgentAdapter,configuredRequest,providerIdentity,providerKind,sameProvider,validateProvider} from './agent-provider';
 import {ChatSettings} from './chat-model';
 import {CardTask, TaskCandidate, sourceUnits, parseTaskStructure, taskPreferences, parseTaskBatch, buildTask, keywordTerms, taskJson, bounded, plainLabel} from './card-task-model';
 import {CardTaskStore, ensureTaskFolder} from './card-task-store';
@@ -10,22 +10,33 @@ import {readingMarkdown} from './card-metadata';
 import {displayMarkdown,legacyDisplayMarkdown} from './chat-markdown';
 export class CardTaskEngine {
  private running=new Map<string,AbortController>();
+ private operations=new WeakMap<AbortSignal,{settings:ChatSettings;audit:()=>Promise<void>}>();
  constructor(private app:App,readonly store:CardTaskStore,private agent:AgentAdapter,private settings:()=>ChatSettings){}
  busy(id:string){return this.running.has(id);}
  stop(id:string){this.running.get(id)?.abort();}
  stopAll(){for(const c of this.running.values())c.abort();}
  private async source(task:CardTask){if(task.preparingSource)throw Error('请先继续保存材料，再生成卡片');const f=this.app.vault.getAbstractFileByPath(task.source.path);if(!(f instanceof TFile)||await this.app.vault.read(f)!==task.source.text)throw Error('原文快照已变化或丢失，请恢复快照后继续；任务没有改写原文件');if(task.source.import){const original=this.app.vault.getAbstractFileByPath(task.source.import.assetPath);if(!(original instanceof TFile)||original.stat.size>30000000||binaryHash(await this.app.vault.readBinary(original))!==task.source.import.assetHash)throw Error('导入的原文件副本已变化或丢失，请先核对');}}
+ providerChange(task:CardTask):boolean {try{return this.changed(task,this.settings());}catch{return false;}}
+ private changed(task:CardTask,settings:ChatSettings){const next=providerIdentity(settings);return task.ai?!sameProvider(task.ai.approved,next):providerKind(settings)!=='codex'&&(task.plan.length>0||task.cards.length>0);}
+ async approveProvider(task:CardTask){await this.action(task,async()=>{const settings=this.operations.get(this.running.get(task.id)!.signal)!.settings;task.ai={approved:providerIdentity(settings),history:task.ai?.history??[]};});}
  protected async request(task:CardTask,prompt:string,signal:AbortSignal):Promise<string>{
-  const settings={...this.settings()};if(!settings.codexPath)throw Error('先在接页设置中配置已登录的 Codex 路径');if(prompt.length>140000)throw Error('本批上下文超过 140000 字符，请减少卡片或候选');if(signal.aborted)throw Error('已停止');
-  return this.agent.run({executable:settings.codexPath,model:settings.model,prompt,signal,onText:()=>{}});
+  const operation=this.operations.get(signal),settings=operation?.settings??JSON.parse(JSON.stringify(this.settings()));validateProvider(settings,true);
+  if(this.changed(task,settings))throw Error('AI 服务或模型已改变；请先确认后续使用当前服务，已有结果保持不变');
+  if(prompt.length>140000)throw Error('本批上下文超过 140000 字符，请减少卡片或候选');if(signal.aborted)throw Error('已停止');
+  // Save an attempt before transmission; a restart never silently resends it.
+  const identity=providerIdentity(settings);task.ai??={approved:identity,history:[]};if(task.ai.history.length>=300)throw Error('本任务已达300次调用记录，请新建任务');
+  const record={at:new Date().toISOString(),provider:identity,status:'pending' as 'pending'|'complete'|'error'};task.ai.history.push(record);await operation?.audit();
+  try{const text=await this.agent.run(configuredRequest(settings,{prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();return text;}
+  catch(error){record.status='error';await operation?.audit();throw error;}
  }
  async action(task:CardTask,work:(signal:AbortSignal,checkpoint:()=>Promise<void>)=>Promise<void>):Promise<void>{
   if(this.busy(task.id))throw Error('任务已有操作进行中');const controller=new AbortController();this.running.set(task.id,controller);
   let durable=JSON.parse(JSON.stringify(task)) as CardTask;
   const checkpoint=async()=>{await this.store.save(task);durable=JSON.parse(JSON.stringify(task));};
+  this.operations.set(controller.signal,{settings:JSON.parse(JSON.stringify(this.settings())),audit:async()=>{const ai=JSON.parse(JSON.stringify(task.ai));await this.store.save({...durable,ai});durable.ai=ai;}});
   try{await this.source(task);await work(controller.signal,checkpoint);if(controller.signal.aborted)throw Error('已停止');task.error='';task.updatedAt=new Date().toISOString();await checkpoint();}
   catch(error){for(const key of Object.keys(task))if(!Object.prototype.hasOwnProperty.call(durable,key))Reflect.deleteProperty(task,key);Object.assign(task,durable);task.error=String(error).slice(0,3000);try{await checkpoint();}catch{}throw error;}
-  finally{this.running.delete(task.id);}
+  finally{this.operations.delete(controller.signal);this.running.delete(task.id);}
  }
  async configure(task:CardTask,preferences:TaskPreferences,focus:string):Promise<void>{await this.action(task,async()=>{
   if(task.generated.length||task.status!=='draft')throw Error('已生成或开始写入后，整理方式锁定；请新建任务');

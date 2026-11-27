@@ -54,10 +54,10 @@ export class CardTaskModal extends Modal {
   this.field(panel,'起始页/条目',this.importFrom,v=>this.importFrom=v);this.field(panel,'结束页/条目',this.importTo,v=>this.importTo=v);
   this.button(panel,'本地提取所选范围',async()=>{this.form.text='';this.provenance=undefined;await this.materials!.extract(r,Number(this.importFrom),Number(this.importTo));});
   const visual=['pdf','png','jpg','jpeg','webp'].includes(r.extension);
-  if(visual)this.button(panel,'识别勾选页（发送图片给 Codex）',async()=>{this.form.text='';this.provenance=undefined;await this.materials!.recognize(r);});
+  if(visual)this.button(panel,'识别勾选页（发送图片给当前 AI 服务）',async()=>{this.form.text='';this.provenance=undefined;await this.materials!.recognize(r);});
   if(!r.pages.length)panel.createEl('p',{text:'先提取所选范围。图片不会在这一步发送给模型。'});
   for(const page of r.pages){const row=panel.createDiv({cls:'carddesk-import-page'});row.createEl('strong',{text:page.label+' · '+({text:'本地文字',vision:'模型识别，待核对',empty:'空白/待识别'})[page.method]});
-   if(visual){const label=row.createEl('label'),check=label.createEl('input',{type:'checkbox'});check.checked=page.selected;check.disabled=this.working;label.appendText('将此页图片交给 Codex 识别'+(page.needsVision?'（文字不足，建议识别）':''));check.onchange=()=>{const selected=check.checked;void this.run(()=>this.materials!.selectPage(r,page.index,selected));};}
+   if(visual){const label=row.createEl('label'),check=label.createEl('input',{type:'checkbox'});check.checked=page.selected;check.disabled=this.working;label.appendText('将此页图片交给当前 AI 服务识别'+(page.needsVision?'（文字不足，建议识别）':''));check.onchange=()=>{const selected=check.checked;void this.run(()=>this.materials!.selectPage(r,page.index,selected));};}
    const preview=row.createEl('details');preview.dataset.taskKey='import-page:'+page.index;preview.createEl('summary',{text:'查看提取/识别内容'});preview.createEl('pre',{text:page.text||'尚无文字；空白页可调整范围，扫描页可勾选识别。'});for(const warning of page.warnings)row.createEl('p',{text:warning,cls:'carddesk-chat-muted'});
   }
   this.button(panel,'使用所选内容填入原文',async()=>{this.adopt();});panel.createEl('p',{text:'使用前核对文字、表格和识别缺口；图片识别是单独的模型请求。后续拆卡会发送提取文本。修改提取文本后，原页码自动定位将改为需人工核对。',cls:'carddesk-chat-muted'});
@@ -74,11 +74,13 @@ export class CardTaskModal extends Modal {
   if(this.working){const status=el.createDiv({cls:'carddesk-task-progress'});status.setAttribute('role','status');status.createEl('span',{text:'正在处理，请保留任务窗口；关闭会停止模型请求，已保存批次可恢复。'});const stop=status.createEl('button',{text:'停止当前操作'});stop.onclick=()=>{this.cancelRequested=true;this.operation.abort();if(this.task)this.engine.stop(this.task.id);if(this.imported)this.materials?.stop(this.imported.id);};}
   const error=this.error||this.task?.error;if(error){const status=el.createEl('p',{text:error,cls:'carddesk-task-error'});status.setAttribute('role','alert');}
   if(!this.task){this.renderStart(el);return;}const t=this.task,frozen=t.status!=='draft';
+  if(!frozen&&this.engine.providerChange(t)){el.createEl('p',{text:'AI 服务或模型已变化。确认后，后续材料与生成请求将发送给当前服务；已有样卡和结果保留。'});this.button(el,'确认后续使用当前 AI 服务',()=>this.engine.approveProvider(t));}
   el.createEl('h3',{text:t.title});el.createEl('p',{text:'已生成 '+t.generated.length+' / '+t.plan.length+' 批 · '+t.cards.length+' 张草稿'+(frozen?' · 已写入 '+t.written.length+' / '+t.artifacts.length+' 个文件':''),cls:'carddesk-chat-muted'});
+  if(t.ai){const history=el.createEl('details');history.createEl('summary',{text:'AI 调用记录 · '+t.ai.history.length+' 次'});for(const r of t.ai.history.slice(-10))history.createEl('p',{text:r.at+' · '+r.provider.model+' · '+({pending:'未确认完成，需手动核对/重试',complete:'请求完成',error:'请求失败或停止'})[r.status]});}
   this.renderTaskPreferences(el,t,frozen||(t.trial?!!t.trial.approval:!!t.generated.length)||!!t.preparingSource);
   const source=el.createEl('details');source.dataset.taskKey='source';source.createEl('summary',{text:'原文快照与处理范围'});source.createEl('p',{text:t.source.path+(t.source.originalPath?'（导入自 '+t.source.originalPath+'）':'（粘贴材料）')});source.createEl('p',{text:'快照创建后不改原文件；模型会接收所处理批次的原文。已有卡片目录：'+(t.searchRoot||'未指定，不扫描全库')});source.createEl('pre',{text:t.source.text});
   if(t.preparingSource){el.createEl('p',{text:'原文快照尚未完成保存，任务已保留；继续保存后再生成结构。'});this.button(el,'继续保存材料',()=>this.engine.store.prepareSource(t,()=>this.closed||this.cancelRequested),true);return;}
-  if(!t.plan.length){el.createEl('p',{text:'先生成知识结构；这一步将原文和整理重点发送给 Codex。'});this.button(el,'生成结构建议',()=>this.engine.plan(t),true);if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
+  if(!t.plan.length){el.createEl('p',{text:'先生成知识结构；这一步将原文和整理重点发送给当前 AI 服务。'});this.button(el,'生成结构建议',()=>this.engine.plan(t),true);if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
   const next=t.plan.find(p=>!t.generated.includes(p.id));
   if(t.trial){if(this.renderTrial(el,t))return;}else {
   const structure=el.createEl('details');structure.dataset.taskKey='structure';structure.open=!t.generated.length;structure.createEl('summary',{text:'1. 确认知识结构'});
@@ -100,7 +102,7 @@ export class CardTaskModal extends Modal {
   el.createEl('h3',{text:'3. 已有卡片关联检查'});
   if(!frozen){const scope=this.field(el,'已有卡片目录（留空不检索）',t.searchRoot,v=>this.edit(()=>t.searchRoot=v));scope.onchange=()=>{void this.run(()=>this.engine.store.save(t));};el.createEl('p',{text:'关键词检索只在此目录本地执行。每张新卡最多展示3个候选；勾选后点击“检查候选关联”才会发送候选全文。每次最多8个候选对。',cls:'carddesk-chat-muted'});
    this.button(el,'本地关键词检索',async()=>{await this.saveEdits(t);await this.engine.findCandidates(t);this.preview=null;});
-   this.button(el,'检查选中候选的关联（发送给 Codex）',async()=>{await this.saveEdits(t);await this.engine.inspectRelations(t);this.preview=null;});
+   this.button(el,'检查选中候选的关联（发送给当前 AI 服务）',async()=>{await this.saveEdits(t);await this.engine.inspectRelations(t);this.preview=null;});
   }
   for(const warning of t.searchWarnings)el.createEl('p',{text:warning,cls:'carddesk-chat-muted'});
   for(const c of t.candidates){const row=el.createDiv({cls:'carddesk-task-candidate'});row.createEl('strong',{text:(t.cards.find(card=>card.id===c.cardId)?.title??c.cardId)+' ↔ '+c.path});
@@ -203,7 +205,7 @@ export class CardTaskModal extends Modal {
   this.field(el,this.form.preferences.scope==='focus'?'指定问题（必填）':'整理重点（可选）',this.form.focus,v=>this.form.focus=v,2);
   this.field(el,'新卡根目录',this.form.cardsRoot,v=>this.form.cardsRoot=v);
   this.field(el,'已有卡片目录（可选，关键词搜索范围）',this.form.searchRoot,v=>this.form.searchRoot=v);
-  el.createEl('p',{text:'创建任务会保存原文快照和任务文件；不会改写导入的原文件。单任务最多60个片段、30张卡，每批1～10张。模型调用仍通过本机 Codex；结构、批次原文与前批草稿会发送给模型，关联候选需另行勾选。支持PDF、图片、DOCX/PPTX/XLSX及常见文本；扫描页/图片需另行确认识别。整本书自动处理和向量检索不在本版范围。',cls:'carddesk-chat-muted'});
+  el.createEl('p',{text:'创建任务会保存原文快照和任务文件；不会改写导入的原文件。单任务最多60个片段、30张卡，每批1～10张。模型使用设置中的 AI 服务；结构、批次原文与前批草稿会发送给模型，关联候选需另行勾选。支持PDF、图片、DOCX/PPTX/XLSX及常见文本；扫描页/图片需另行确认识别。整本书自动处理和向量检索不在本版范围。',cls:'carddesk-chat-muted'});
   this.button(el,'保存材料并开始规划',()=>this.create(),true);
  }
  onClose(){this.closed=true;this.renderEpoch++;for(const c of this.previewComponents)c.unload();this.previewComponents=[];this.cancelRequested=true;this.operation.abort();if(this.imported)this.materials?.stop(this.imported.id);if(this.task){if(this.engine.busy(this.task.id))this.engine.stop(this.task.id);else if(!this.working)void this.engine.store.save(this.task).catch(e=>new Notice('任务保存失败：'+String(e)));}this.contentEl.empty();this.ended();}

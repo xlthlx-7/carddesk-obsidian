@@ -3,14 +3,14 @@ import {spawn, ChildProcessWithoutNullStreams} from 'node:child_process';
 import {mkdtemp, symlink, rm, access} from 'node:fs/promises';
 import {tmpdir, homedir} from 'node:os';
 import {join, isAbsolute} from 'node:path';
-export interface AgentRequest {executable:string;model?:string;prompt:string;signal:AbortSignal;onText:(text:string)=>void;images?:string[];}
-export interface AgentAdapter {run(request:AgentRequest):Promise<string>;}
+import {AgentRequest,AgentAdapter} from './agent-provider';
+export type {AgentRequest,AgentAdapter} from './agent-provider';
 // Every request uses a new ephemeral thread. The plugin replays its bounded local history.
 export const CODEX_ARGS=['app-server','--stdio','-c','web_search="disabled"','-c','include_apply_patch_tool=false','-c','agents.enabled=false','-c','tools.update_plan.enabled=false'];
 for(const feature of ['shell_tool','unified_exec','apps','browser_use','browser_use_external','computer_use','multi_agent','multi_agent_v2','view_image','skill_search'])CODEX_ARGS.push('--disable',feature);
 export class CodexAgent implements AgentAdapter {
  async run(request:AgentRequest):Promise<string>{
-  if(!isAbsolute(request.executable))throw Error('请在设置中填写 Codex 可执行文件的绝对路径');
+  if(!request.executable||!isAbsolute(request.executable))throw Error('请在设置中填写 Codex 可执行文件的绝对路径');
   if(request.signal.aborted)throw Error('已停止');
   if(request.images&&(request.images.length>8||request.images.some(i=>typeof i!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(i)||i.length>12000000)||request.images.reduce((n,i)=>n+i.length,0)>20000000))throw Error('图片输入无效或过大，请缩小图片后重试');
   const directory=await mkdtemp(join(tmpdir(),'carddesk-chat-'));
