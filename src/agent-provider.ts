@@ -1,12 +1,13 @@
+import {ProxySettings,validateProxyUrl} from './proxy-settings';
 export type ProviderKind='openai'|'compatible'|'codex';
-export interface ApiSettings {baseUrl:string;keyRef:string;visionModel:string;images:boolean;timeoutMs:number;maxOutputTokens:number;}
+export interface ApiSettings extends ProxySettings {baseUrl:string;keyRef:string;visionModel:string;images:boolean;timeoutMs:number;maxOutputTokens:number;}
 export interface ProviderSettings {codexPath:string;model:string;connection?:ProviderKind;api?:ApiSettings;}
 export interface ProviderIdentity {kind:ProviderKind;endpoint:string;model:string;}
 export interface AgentUsage {inputTokens?:number;outputTokens?:number;}
 export interface AgentMetadata extends ProviderIdentity {usage?:AgentUsage;}
 export interface AgentRequest {executable?:string;model?:string;settings?:ProviderSettings;prompt:string;signal:AbortSignal;onText:(text:string)=>void;images?:string[];onMetadata?:(metadata:AgentMetadata)=>void;}
 export interface AgentAdapter {run(request:AgentRequest):Promise<string>;}
-export const defaultApiSettings=():ApiSettings=>({baseUrl:'https://api.openai.com/v1',keyRef:'',visionModel:'',images:false,timeoutMs:180000,maxOutputTokens:4096});
+export const defaultApiSettings=():ApiSettings=>({baseUrl:'https://api.openai.com/v1',keyRef:'',visionModel:'',images:false,timeoutMs:180000,maxOutputTokens:4096,proxyMode:'system',proxyUrl:''});
 export const providerKind=(s:ProviderSettings):ProviderKind=>s.connection??'codex';
 export function apiBase(s:ProviderSettings):string {
  if(providerKind(s)==='openai')return 'https://api.openai.com/v1';
@@ -19,7 +20,8 @@ export function apiBase(s:ProviderSettings):string {
 }
 export function validateProvider(s:ProviderSettings,ready=false){
  if(!['openai','compatible','codex'].includes(providerKind(s)))throw Error('AI 服务类型无效');
- if(s.api){const a=s.api;if(typeof a.baseUrl!=='string'||a.baseUrl.length>2000||typeof a.keyRef!=='string'||a.keyRef.length>120||a.keyRef!==''&&!/^[a-z0-9-]+$/.test(a.keyRef)||typeof a.visionModel!=='string'||a.visionModel.length>200||/[\x00-\x1f]/.test(a.visionModel)||typeof a.images!=='boolean'||!Number.isInteger(a.timeoutMs)||a.timeoutMs<10000||a.timeoutMs>600000||!Number.isInteger(a.maxOutputTokens)||a.maxOutputTokens<256||a.maxOutputTokens>32000||Object.keys(a).some(k=>!['baseUrl','keyRef','visionModel','images','timeoutMs','maxOutputTokens'].includes(k)))throw Error('API 配置无效；密钥只能保存为引用');}
+ if(s.api){const a=s.api;if(typeof a.baseUrl!=='string'||a.baseUrl.length>2000||typeof a.keyRef!=='string'||a.keyRef.length>120||a.keyRef!==''&&!/^[a-z0-9-]+$/.test(a.keyRef)||typeof a.visionModel!=='string'||a.visionModel.length>200||/[\x00-\x1f]/.test(a.visionModel)||typeof a.images!=='boolean'||!Number.isInteger(a.timeoutMs)||a.timeoutMs<10000||a.timeoutMs>600000||!Number.isInteger(a.maxOutputTokens)||a.maxOutputTokens<256||a.maxOutputTokens>32000||Object.keys(a).some(k=>!['baseUrl','keyRef','visionModel','images','timeoutMs','maxOutputTokens','proxyMode','proxyUrl'].includes(k)))throw Error('API 配置无效；密钥只能保存为引用');}
+ if(s.api){if(s.api.proxyMode!==undefined&&!['system','direct','custom'].includes(s.api.proxyMode))throw Error('代理模式无效');if(s.api.proxyUrl!==undefined&&(typeof s.api.proxyUrl!=='string'||s.api.proxyUrl.length>2000))throw Error('代理地址无效');if(s.api.proxyMode==='custom')validateProxyUrl(s.api.proxyUrl??'');}
  if(typeof s.model!=='string'||s.model.length>200||/[\x00-\x1f]/.test(s.model)||typeof s.codexPath!=='string')throw Error('模型配置无效');
  if(providerKind(s)!=='codex'){if(!s.api)throw Error('缺少 API 配置');if(ready){apiBase(s);if(!s.model.trim())throw Error('请在 AI 服务设置中填写模型名称');}}
  else if(ready&&!s.codexPath)throw Error('请在高级设置中配置 Codex 路径，或切换到 API 服务');
