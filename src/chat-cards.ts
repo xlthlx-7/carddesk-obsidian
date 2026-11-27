@@ -1,3 +1,4 @@
+import {displayMarkdown} from './chat-markdown';
 import {localDate} from './card-metadata';
 import {App, TFile, TFolder} from 'obsidian';
 import {DraftContent} from './chat-model';
@@ -10,7 +11,7 @@ function validate(d:CardDraft):void {
 }
 export function draftText(d:CardDraft):string {
  validate(d);
- return `---\ncarddesk_schema: 1\nsources: ["Codex 对话补充（待核对）"]\nraw: ${JSON.stringify("[["+d.sourcePath.slice(0,-3)+"]]")}\nupdated: ${JSON.stringify(d.createdDate??localDate())}\ncard_id: ${JSON.stringify('chat-'+d.id)}\ncard_role: explanation\nsource_path: ${JSON.stringify(d.sourcePath)}\nsource_locator: ${JSON.stringify('对话补充，非原文证据')}\ncarddesk_origin: conversation\nverification_status: unverified\nchat_session_id: ${JSON.stringify(d.sessionId)}\nchat_message_id: ${JSON.stringify(d.messageId)}\n---\n# ${d.title.trim()}\n\n> 对话补充，待核对。下方内容不代表原卡来源已支持这些结论。\n\n${d.body.trim()}\n\n相关阅读：[[${d.sourcePath.slice(0,-3)}|回到提问卡片]]\n`;
+ return `---\ncarddesk_schema: 1\nsources: ["Codex 对话补充（待核对）"]\nraw: ${JSON.stringify("[["+d.sourcePath.slice(0,-3)+"]]")}\nupdated: ${JSON.stringify(d.createdDate??localDate())}\ncard_id: ${JSON.stringify('chat-'+d.id)}\ncard_role: explanation\nsource_path: ${JSON.stringify(d.sourcePath)}\nsource_locator: ${JSON.stringify('对话补充，非原文证据')}\ncarddesk_origin: conversation\nverification_status: unverified\nchat_session_id: ${JSON.stringify(d.sessionId)}\nchat_message_id: ${JSON.stringify(d.messageId)}\n---\n# ${d.title.trim()}\n\n> 对话补充，待核对。下方内容不代表原卡来源已支持这些结论。\n\n${displayMarkdown(d.body.trim())}\n\n相关阅读：[[${d.sourcePath.slice(0,-3)}|回到提问卡片]]\n`;
 }
 export function draftLink(d:CardDraft):string {validate(d);return `[[${d.targetPath.slice(0,-3)}|${d.linkText.trim()}]] <!-- carddesk-chat:${d.id} -->`;}
 export async function commitDraft(app:App,d:CardDraft):Promise<string>{

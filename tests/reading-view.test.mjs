@@ -163,3 +163,19 @@ test('card header uses named icons; native editor saves the clicked card and pre
 test('native open refuses a stale inline draft; disk and unsaved text remain recoverable',async()=>{
  const {view,files,app}=setup();const drafts=new Map();view.actions={discuss:async()=>{},persistDraft:async d=>drafts.set(d.id,{...d}),discardDraft:async id=>drafts.delete(id)};await view.openRoot(files.A);await view.editInline(view.root);view.root.section.querySelector('textarea').value='未保存草稿';await app.vault.process(files.A,()=> '外部修改');await view.root.editor.openNative();assert.equal(app.native.length,0);assert.equal(await app.vault.read(files.A),'外部修改');assert.ok(view.root.editor);assert.equal([...drafts.values()][0].text,'未保存草稿');await view.onClose();
 });
+test('reading keeps common-language and diagram fences while query processors remain inert',async()=>{const {view,files,app}=setup();const text='```python\nprint(1)\n```\n\n```mermaid\nflowchart LR\n A-->B\n```\n\n> ```dataview\n> LIST\n> ```';app.vault.cachedRead=app.vault.read=async()=>text;await view.openRoot(files.A);assert.ok(app.markdown.includes('```python'));assert.ok(app.markdown.includes('```mermaid'));assert.ok(!app.markdown.includes('```dataview'));await view.onClose();});
+
+test('saved drafts appear on their own card and restore in place without dropping expanded branches',async()=>{
+ const {view,files,click}=setup();const draft={id:'recover',path:files.A.path,base:'B,C',text:'未保存的编辑'};let drafts=[draft];
+ view.actions={discuss:async()=>{},drafts:()=>drafts,persistDraft:async d=>{drafts=[d];},discardDraft:async()=>{drafts=[];}};
+ await view.openRoot(files.A);click(view.root,'B');await settle();const branch=view.root.children[0];
+ const recover=view.root.section.querySelector('.carddesk-recovery button');assert.equal(recover.textContent,'恢复草稿');recover.click();await settle();
+ assert.equal(view.root.editor.draft.text,'未保存的编辑');assert.equal(view.root.children[0],branch);assert.equal(view.root.section.querySelector('.carddesk-recovery'),null);
+ await view.onClose();
+});
+test('missing card exposes its own relink action and restoration targets the requested branch',async()=>{
+ const {view,files,click}=setup();const targets=[];view.actions={discuss:async()=>{},relink:id=>targets.push(id)};
+ await view.openRoot(files.A);click(view.root,'B');await settle();const child=view.root.children[0];await view.fileChanged(files.B.path,'delete');
+ const button=[...child.body.querySelectorAll('button')].find(b=>b.textContent==='重新关联');assert.ok(button);button.click();assert.deepEqual(targets,[String(child.state.id)]);
+ await view.relink(String(child.state.id),files.D);assert.equal(child.file,files.D);assert.equal(child.body.querySelector('button'),null);assert.equal(view.count,2);await view.onClose();
+});

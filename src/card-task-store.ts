@@ -16,5 +16,15 @@ export class CardTaskStore {
   const next=this.queue.then(async()=>{const existing=this.app.vault.getAbstractFileByPath(path),expected=this.expected.get(path);if(existing){if(!(existing instanceof TFile)||expected===undefined)throw Error('任务目标已存在，未覆盖');await this.app.vault.process(existing,current=>{if(current!==expected)throw Error('任务文件已被外部修改，请重新打开任务核对');return text;});}else{if(expected!==undefined)throw Error('任务文件已被移走，未自动重建');await ensureTaskFolder(this.app,path);await this.app.vault.create(path,text);}this.expected.set(path,text);});
   this.queue=next.catch(()=>{});return next;
  }
+ /** Journal first: an interrupted source write remains explicitly resumable. */
+ async prepareSource(task:CardTask,stopped:()=>boolean=()=>false):Promise<void>{
+  if(!task.preparingSource)throw Error('任务原文已准备完成');
+  const check=()=>{if(stopped())throw Error('已停止，可从任务列表继续保存材料');};check();
+  await this.save(task);check();await ensureTaskFolder(this.app,task.source.path);check();
+  const file=this.app.vault.getAbstractFileByPath(task.source.path);
+  if(file){if(!(file instanceof TFile)||await this.app.vault.read(file)!==task.source.text)throw Error('原文目标存在不同内容，未覆盖：'+task.source.path);}
+  else await this.app.vault.create(task.source.path,task.source.text);
+  check();const ready=validateTask(task);delete ready.preparingSource;ready.error='';await this.save(ready);delete task.preparingSource;Object.assign(task,ready);
+ }
  list():TFile[]{return this.app.vault.getFiles().filter(f=>f.path.startsWith('Carddesk/tasks/')&&f.path.split('/').length===3&&f.extension==='json').sort((a,b)=>b.stat.mtime-a.stat.mtime);}
 }

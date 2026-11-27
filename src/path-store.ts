@@ -2,7 +2,7 @@ import {EditDraft, validateEditDraft} from './edit-drafts';
 import {AgentState, validateAgentState} from './chat-model';
 export interface PathNode { nodeId:string; parentId:string|null; filePath:string; cardId?:string; }
 export interface Snapshot { schemaVersion:1; id:string; name:string; rootNodeId:string; activeNodeId:string; nodes:PathNode[]; }
-export interface PathData {schemaVersion:1; lastSession:Snapshot|null; paths:Snapshot[]; agent?:AgentState; drafts?:EditDraft[];}
+export interface PathData {schemaVersion:1; lastSession:Snapshot|null; paths:Snapshot[]; agent?:AgentState; drafts?:EditDraft[]; advancedCommands?:boolean;}
 const clone=<T>(v:T):T=>JSON.parse(JSON.stringify(v));
 export function validateSnapshot(value:unknown):Snapshot {
  const s=value as Snapshot;
@@ -27,6 +27,7 @@ export class PathStore {
   try {
    const d=raw as PathData;if(d.schemaVersion!==1 || !Array.isArray(d.paths))throw new Error('保存数据版本无效');
    this.data={schemaVersion:1,lastSession:d.lastSession===null?null:validateSnapshot(d.lastSession),paths:d.paths.map(validateSnapshot)};
+   if(d.advancedCommands!==undefined){if(typeof d.advancedCommands!=='boolean')throw Error('高级命令设置无效');this.data.advancedCommands=d.advancedCommands;}
    if(d.drafts!==undefined){if(!Array.isArray(d.drafts)||d.drafts.length>20)throw Error('编辑草稿数据无效');this.data.drafts=d.drafts.map(validateEditDraft);if(new Set(this.data.drafts.map(v=>v.id)).size!==this.data.drafts.length)throw Error('草稿 ID 重复');}
    if(d.agent!==undefined){this.data.agent=validateAgentState(d.agent);for(const s of this.data.agent.sessions)for(const m of s.messages)if(m.status==='pending')m.status='interrupted';}
    if(new Set(this.data.paths.map(p=>p.id)).size!==this.data.paths.length)throw new Error('快照 ID 重复');
@@ -52,9 +53,22 @@ export class PathStore {
   this.queue=next.catch(e=>{this.failed(e);});return next;
  }
  update(s:Snapshot):void {if(this.blocked)return;this.data.lastSession=validateSnapshot(s);clearTimeout(this.timer);this.timer=setTimeout(()=>{void this.flush().catch(()=>{});},250);}
- async save(s:Snapshot):Promise<void>{if(this.blocked)throw new Error('原保存数据损坏或版本未知，已阻止覆盖');s=validateSnapshot(s);const i=this.data.paths.findIndex(p=>p.id===s.id);if(i<0)this.data.paths.push(s);else this.data.paths[i]=s;await this.flush();}
- async delete(id:string):Promise<void>{if(this.blocked)throw new Error('原保存数据不可写');this.data.paths=this.data.paths.filter(p=>p.id!==id);await this.flush();}
- async flush():Promise<void>{clearTimeout(this.timer);if(this.blocked)return;const data=clone(this.data);const next=this.queue.then(()=>{if(this.data.agent)data.agent=clone(this.data.agent);else delete data.agent;if(this.data.drafts)data.drafts=clone(this.data.drafts);else delete data.drafts;return this.write(data);});this.queue=next.catch(e=>{this.failed(e);});return next;}
+ private changePaths(change:(paths:Snapshot[])=>Snapshot[]):Promise<void>{
+  if(this.blocked)return Promise.reject(Error('原保存数据不可写'));
+  const next=this.queue.then(async()=>{const paths=change(clone(this.data.paths));await this.write(clone({...this.data,paths}));this.data.paths=paths;});
+  this.queue=next.catch(e=>this.failed(e));return next;
+ }
+ async save(raw:Snapshot):Promise<void>{const s=validateSnapshot(raw);await this.changePaths(paths=>{const i=paths.findIndex(p=>p.id===s.id);if(i<0)paths.push(s);else paths[i]=s;return paths;});}
+ async renamePath(id:string,name:string):Promise<void>{
+  name=name.trim();if(!name||name.length>120)throw Error('名称须为1～120个字符');
+  await this.changePaths(paths=>{const item=paths.find(p=>p.id===id);if(!item)throw Error('阅读记录已不存在');if(paths.some(p=>p.id!==id&&p.name===name))throw Error('已有同名阅读记录，请换一个名称');item.name=name;return paths;});
+ }
+ async delete(id:string):Promise<void>{await this.changePaths(paths=>paths.filter(p=>p.id!==id));}
+ async setAdvancedCommands(value:boolean):Promise<void>{
+  if(this.blocked)throw Error('原保存数据不可写');
+  const next=this.queue.then(async()=>{await this.write(clone({...this.data,advancedCommands:value}));this.data.advancedCommands=value;});this.queue=next.catch(e=>this.failed(e));await next;
+ }
+ async flush():Promise<void>{clearTimeout(this.timer);if(this.blocked)return;const next=this.queue.then(()=>{const data=clone(this.data);if(this.data.agent)data.agent=clone(this.data.agent);else delete data.agent;if(this.data.drafts)data.drafts=clone(this.data.drafts);else delete data.drafts;return this.write(data);});this.queue=next.catch(e=>{this.failed(e);});return next;}
  rename(oldPath:string,newPath:string):void {
   if(this.blocked)return;
   for(const s of [this.data.lastSession,...this.data.paths])if(s)for(const n of s.nodes)if(n.filePath===oldPath || n.filePath.startsWith(oldPath+'/'))n.filePath=newPath+n.filePath.slice(oldPath.length);

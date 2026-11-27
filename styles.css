@@ -90,3 +90,29 @@
 .carddesk-task small {display:block;color:var(--text-muted);}
 .carddesk-task-progress {padding:10px;background:var(--background-secondary);border-radius:var(--radius-m);line-height:1.7;}
 .carddesk-task-error {color:var(--text-error);white-space:pre-wrap;overflow-wrap:anywhere;}
+
+/* Material import lives in the task modal; reading card layout is unchanged. */
+.carddesk-import-panel { padding: 12px; border: 1px solid var(--background-modifier-border); border-radius: 8px; margin: 12px 0; }
+.carddesk-import-page { padding: 10px 0; border-top: 1px solid var(--background-modifier-border); }
+.carddesk-import-page > strong, .carddesk-import-page > label { display: block; margin-bottom: 8px; }
+.carddesk-import-page pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+.carddesk-import-panel button { margin: 4px 8px 4px 0; }
+
+.carddesk-task-preferences { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 16px; margin: 12px 0; }
+.carddesk-task-preferences select { width: 100%; }
+.carddesk-task-option { display: flex; align-items: center; gap: 6px; }
+.carddesk-task-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow-y: auto; }
+
+/* Host Mermaid uses intrinsic SVG dimensions; keep diagrams inside the existing card. */
+.carddesk-body .mermaid, .carddesk-body .block-language-mermaid { max-width: 100%; overflow-x: auto; }
+.carddesk-body .mermaid svg, .carddesk-body .block-language-mermaid svg { max-width: 100%; height: auto; }
+
+/* Reading history is a native modal; the reading canvas keeps its existing layout. */
+.carddesk-records-modal { width:min(700px, 90vw); }
+.carddesk-record-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 0; border-bottom:1px solid var(--background-modifier-border); }
+.carddesk-record-info { min-width:0; display:flex; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
+.carddesk-record-info small { color:var(--text-muted); }
+.carddesk-record-actions, .carddesk-recovery { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.carddesk-record-actions { flex-shrink:0; }
+.carddesk-recovery { margin:8px 0; padding:8px 12px; background:var(--background-secondary); border-radius:var(--radius-s); }
+@media(max-width:600px) { .carddesk-record-row { align-items:flex-start; flex-direction:column; } }

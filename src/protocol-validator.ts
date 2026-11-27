@@ -31,7 +31,7 @@ export async function validatePackage(raw:unknown,host:PackageHost):Promise<Vali
    if(!safePath(f.source_path)||!m.sources.includes(f.source_path)||!host.exists(f.source_path))add('error',path,'source_path 无效、不在 sources 中或来源不存在');
    if(typeof f.source_locator!=='string'||!f.source_locator.trim())add('error',path,'缺少可核对的 source_locator');
    const length=Array.from(card.body.trim()).length;
-   if(length<200||length>500)add('warning',path,`正文约 ${length} 字符，建议 200～500（不作硬限制）`);
+   if(f.carddesk_content_mode==='outline'){if(length>1000)add('warning',path,`纲要约 ${length} 字符，建议精简至1000以内`);}else if(f.carddesk_content_mode==='excerpt'){if(length>4000)add('warning',path,`摘录与说明约 ${length} 字符，建议拆分至4000以内`);}else if(f.carddesk_content_mode==='explain'&&['chapter','topic','concept'].includes(String(f.carddesk_granularity))){const [min,max]=({chapter:[600,1500],topic:[200,600],concept:[100,300]} as Record<string,number[]>)[String(f.carddesk_granularity)];if(length<min||length>max)add('warning',path,`正文约 ${length} 字符，本次颗粒度建议 ${min}～${max}（不作硬限制）`);}else if(length<200||length>500)add('warning',path,`正文约 ${length} 字符，建议 200～500（不作硬限制）`);
    const edges:string[]=[];
    for(const link of card.links){
     if(!link.target){add('error',path,`链接目标不存在：${link.link}`);continue;}

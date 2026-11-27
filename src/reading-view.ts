@@ -1,3 +1,4 @@
+import {codeBlockMarkdown} from './chat-markdown';
 import {InlineEditor} from './inline-editor';
 import {EditDraft} from './edit-drafts';
 import {readingMarkdown} from './card-metadata';
@@ -26,7 +27,7 @@ interface ReadingNode {
   editing?:boolean;
 }
 
-export interface ReadingActions {persistDraft?:(draft:EditDraft)=>Promise<void>; discardDraft?:(id:string)=>Promise<void>;discuss:(file:TFile,choices:string[])=>Promise<void>;}
+export interface ReadingActions {persistDraft?:(draft:EditDraft)=>Promise<void>; discardDraft?:(id:string)=>Promise<void>;discuss:(file:TFile,choices:string[])=>Promise<void>; drafts?:()=>EditDraft[]; restoreDraft?:(nodeId:string,draft:EditDraft)=>Promise<void>; relink?:(nodeId:string)=>void;}
 export class ReadingView extends ItemView {
   private root: ReadingNode | null = null;
   private generation = 0;
@@ -45,7 +46,7 @@ export class ReadingView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.contentEl.addClass('carddesk-reading');
-    this.contentEl.createEl('p', {text:'打开一篇笔记，再执行“以接页渐进阅读当前笔记”。'});
+    this.contentEl.createEl('p', {text:'打开一篇笔记，再执行“渐进阅读当前笔记”。'});
   }
 
   async openRoot(file: TFile): Promise<void> {
@@ -67,6 +68,7 @@ export class ReadingView extends ItemView {
 
   private async editInline(node:ReadingNode,recovery?:EditDraft):Promise<void>{
     if(node.disposed||node.missing)return;if(node.editor){node.editor.focus();return;}if(node.editing)return;
+    recovery=recovery??this.actions?.drafts?.().find(d=>d.path===node.file.path);
     node.editing=true;const generation=this.generation;
     try{
       const path=node.file.path;
@@ -84,13 +86,30 @@ export class ReadingView extends ItemView {
         file:()=>node.disposed||node.missing?null:node.file,
         persist:d=>this.actions?.persistDraft?.(d)??Promise.resolve(),
         discard:id=>this.actions?.discardDraft?.(id)??Promise.resolve(),
-        close:()=>{node.editor=undefined;node.body.hidden=false;},
+        close:()=>{node.editor=undefined;node.body.hidden=false;this.refreshRecovery();},
         saved:async()=>{if(!node.disposed){await this.render(node,this.generation);this.focus(node);}}
       });
-    }finally{node.editing=false;}
+    }finally{node.editing=false;this.refreshRecovery();}
   }
   focusEdit(id:string):boolean {for(const node of this.rendered.values())if(node.editor?.id===id){this.active=node;this.emit();node.editor.focus();return true;}return false;}
   async restoreEdit(draft:EditDraft):Promise<void>{if(!this.root||this.root.file.path!==draft.path)throw Error('请先打开草稿对应卡片');await this.editInline(this.root,draft);}
+
+  async restoreDraftAt(id:string,draft:EditDraft):Promise<void>{const node=this.rendered.get(Number(id));if(!node||node.disposed||node.file.path!==draft.path)throw Error('卡片已变化，请重新打开草稿');if(node.editor&&node.editor.id!==draft.id)throw Error('请先保存或取消当前编辑，再恢复另一份草稿');await this.editInline(node,draft);}
+  refreshRecovery():void {
+    for(const node of this.rendered.values()){
+      node.section.querySelector(':scope > .carddesk-recovery')?.remove();
+      if(node.disposed||node.editor||node.editing)continue;
+      const drafts=this.actions?.drafts?.().filter(d=>d.path===node.state.path)??[];if(!drafts.length)continue;
+      const banner=node.section.createDiv({cls:'carddesk-recovery'});node.body.before(banner);banner.createEl('span',{text:node.missing?'这张卡片有未保存草稿，可从设置的高级工具找回内容。':'这张卡片有未保存的编辑。'});
+      if(!node.missing)for(const [i,draft] of drafts.entries()){const b=banner.createEl('button',{text:drafts.length===1?'恢复草稿':'恢复草稿 '+(i+1)});b.onclick=()=>{const restore=this.actions?.restoreDraft?this.actions.restoreDraft(String(node.state.id),draft):this.editInline(node,draft);void restore.catch(e=>new Notice('恢复失败：'+String(e)));};}
+    }
+  }
+  private showMissing(node:ReadingNode,message:string):void {
+    if(node.renderComponent){node.component.removeChild(node.renderComponent);node.renderComponent=undefined;}
+    node.body.empty();node.body.createEl('p',{text:message});
+    if(this.actions?.relink){const b=node.body.createEl('button',{text:'重新关联'});b.onclick=()=>{if(!node.disposed)this.actions?.relink?.(String(node.state.id));};}
+    node.body.setAttribute('aria-busy','false');this.refreshRecovery();
+  }
 
   private focus(node: ReadingNode): void {
     if (node.disposed) return;
@@ -155,14 +174,14 @@ export class ReadingView extends ItemView {
   private async render(node: ReadingNode, generation: number): Promise<void> {
     const version=++node.renderVersion;
     const alive = () => !node.disposed && generation === this.generation && version===node.renderVersion;
-    if(node.missing){if(node.renderComponent){node.component.removeChild(node.renderComponent);node.renderComponent=undefined;}node.body.setText(`文件缺失或身份不明：${node.state.path}。保留分支，可收起或使用“重新关联缺失卡片”命令。`);node.body.setAttribute('aria-busy','false');return;}
+    if(node.missing){this.showMissing(node,`文件缺失或身份不明：${node.state.path}。分支已保留，可重新关联或收起。`);return;}
     let rendering:Component|undefined;
     try {
       const markdown = await this.app.vault.cachedRead(node.file);
       if (!alive()) return;
       rendering=node.component.addChild(new Component());
       const staging=node.body.ownerDocument.createElement('div');
-      await MarkdownRenderer.render(this.app, readingMarkdown(markdown), staging, node.file.path, rendering);
+      await MarkdownRenderer.render(this.app, codeBlockMarkdown(readingMarkdown(markdown)), staging, node.file.path, rendering);
       if (!alive()) {node.component.removeChild(rendering);return;}
       if(node.renderComponent)node.component.removeChild(node.renderComponent);
       node.renderComponent=rendering;
@@ -170,10 +189,10 @@ export class ReadingView extends ItemView {
       node.body.setAttribute('aria-busy','false');
       node.cardId=this.cardId(node.file) ?? node.cardId;
       this.sync(node);
-      this.updateWarning(node);
+      this.updateWarning(node);this.refreshRecovery();
     } catch (error) {
       if (!alive()) {if(rendering)node.component.removeChild(rendering);return;}
-      node.missing=true;node.body.setText('读取失败，分支已保留：'+String(error));node.body.setAttribute('aria-busy','false');
+      if(rendering)node.component.removeChild(rendering);node.missing=true;this.showMissing(node,'读取失败，分支已保留：'+String(error));
       throw error;
     }
   }
@@ -288,6 +307,7 @@ export class ReadingView extends ItemView {
   }
   missingPaths():{id:string;name:string}[]{return [...this.rendered.values()].filter(n=>n.missing).map(n=>({id:String(n.state.id),name:n.state.path}));}
   async relink(id:string,file:TFile):Promise<void>{const n=this.rendered.get(Number(id));if(!n)return;
+    if(n.editor||n.editing)throw Error('请先保存或取消当前编辑，再重新关联卡片');
     if(n.parent?.children.some(c=>c!==n&&c.state.path===file.path))throw new Error('父级下已存在该卡片');
     if(n.parent&&this.tree.ancestor(n.parent.state,file.path))throw new Error('不能重新关联到祖先');
     n.file=file;n.state.path=file.path;n.cardId=this.cardId(file);n.missing=false;n.section.querySelector('h2,h3')!.textContent=file.basename;
