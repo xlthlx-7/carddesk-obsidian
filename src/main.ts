@@ -56,8 +56,8 @@ export default class CarddeskPlugin extends Plugin {
   this.tasks=new CardTaskEngine(this.app,new CardTaskStore(this.app),modelAgent,()=>this.agent.settings);
   this.materials=new MaterialImports(this.app,modelAgent,()=>this.agent.settings);
   let taskModal:CardTaskModal|null=null;
-  const openTasks=(file?:TFile)=>{if(taskModal){new Notice('知识整理窗口已打开，请先完成或关闭当前窗口');return;}taskModal=new CardTaskModal(this.app,this.tasks,async f=>{await (await this.newView()).openRoot(f);},()=>{taskModal=null;},file,this.materials);taskModal.open();};
-  const organize=()=>{const file=currentFile();openTasks(file&&supportedMaterial(file.extension)?file:undefined);};
+  const openTasks=(file?:TFile)=>{if(taskModal){new Notice('知识整理窗口已打开，请先完成或关闭当前窗口');return;}taskModal=new CardTaskModal(this.app,this.tasks,async f=>{const existing=this.app.workspace.getLeavesOfType(VIEW_TYPE).find(leaf=>{if(!(leaf.view instanceof ReadingView))return false;const s=leaf.view.snapshot();return s?.nodes.find(n=>n.nodeId===s.rootNodeId)?.filePath===f.path;});if(existing)await this.app.workspace.revealLeaf(existing);else await (await this.newView()).openRoot(f);},()=>{taskModal=null;},file,this.materials);taskModal.open();};
+  const organize=()=>openTasks();
   this.addCommand({id:'open-card-tasks',name:'整理材料为卡片',callback:organize});
   this.addCommand({id:'split-current-note',name:'整理当前材料（快捷）',checkCallback:checking=>{const file=currentFile();if(!advanced()||!file||!supportedMaterial(file.extension))return false;if(!checking)openTasks(file);return true;}});
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{if(file instanceof TFile&&supportedMaterial(file.extension))menu.addItem(item=>item.setTitle('拆成知识卡片').setIcon('layers').onClick(()=>openTasks(file)));}));

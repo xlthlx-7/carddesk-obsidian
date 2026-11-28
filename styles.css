@@ -75,7 +75,7 @@
 
 /* Material tasks are a separate modal; the reading tree and chat layout stay unchanged. */
 .carddesk-task-modal {width:min(960px,94vw);max-width:94vw;}
-.carddesk-task {max-height:82vh;overflow:auto;padding:4px;}
+.carddesk-task {max-height:82vh;overflow:hidden;padding:4px;display:flex;flex-direction:column;}
 .carddesk-task-heading,.carddesk-task-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0;}
 .carddesk-task-heading h2 {flex:1;margin:8px 0;}
 .carddesk-task-field {margin:12px 0;}
@@ -135,3 +135,22 @@
 .carddesk-installer-modal details { margin:16px 0; }
 .carddesk-installer-modal details > input { width:100%; margin:10px 0; }
 .carddesk-installer-status { color:var(--text-normal); padding:10px; background:var(--background-secondary); }
+
+/* Three user stages; scoped to the task modal, not the reading canvas. */
+.carddesk-task-scroll {overflow-y:auto;min-height:0;padding:0 8px 12px 0;overscroll-behavior:contain;}
+.carddesk-task-steps {display:flex;gap:8px;list-style:none;padding:0;margin:12px 0 20px;flex-wrap:wrap;color:var(--text-muted);font-size:var(--font-ui-small);}
+.carddesk-task-steps li {padding:8px 12px;border-bottom:2px solid var(--background-modifier-border);}
+.carddesk-task-steps [aria-current="step"] {color:var(--text-normal);border-color:var(--interactive-accent);font-weight:var(--font-semibold);}
+.carddesk-task-footer {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:12px 0 0;border-top:1px solid var(--background-modifier-border);flex-shrink:0;background:var(--background-primary);}
+.carddesk-task-presets {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0;}
+.carddesk-task-presets button {display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:12px;line-height:1.5;}
+.carddesk-task-presets button[aria-pressed="true"] {outline:2px solid var(--interactive-accent);outline-offset:-2px;}
+.carddesk-task-presets small {margin-top:6px;font-weight:normal;}
+.carddesk-task-recent {margin-top:24px;border-top:1px solid var(--background-modifier-border);}
+.carddesk-task-recent-row,.carddesk-task-material {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0;overflow-wrap:anywhere;}
+.carddesk-task-file {position:relative;display:inline-flex;align-items:center;min-height:32px;padding:6px 14px;background:var(--interactive-normal);border-radius:var(--radius-s);cursor:pointer;}
+.carddesk-task-file input {position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;}
+.carddesk-task-file:focus-within {outline:2px solid var(--interactive-accent);outline-offset:2px;}
+.carddesk-task details > summary {padding:6px 0;}
+@media(max-width:600px){.carddesk-task-presets{grid-template-columns:1fr;}.carddesk-task-recent-row{align-items:flex-start;}.carddesk-task-steps{gap:4px;}.carddesk-task-steps li{padding:6px;}}
+.carddesk-task-footer .mod-cta {order:2;}

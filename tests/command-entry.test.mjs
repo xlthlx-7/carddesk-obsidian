@@ -7,7 +7,7 @@ export const defaultAgentState=()=>({settings:{codexPath:'',model:'',cards:'Card
 export class ChatSettingsTab{constructor(app,p,get,save,tools){this.tools=tools;}};
 export class SampleTaskEngine{stopAll(){}};export class CardTaskStore{};export class CardTaskEngine{constructor(){}stopAll(){}};export class MaterialImports{stopAll(){}};
 export const supportedMaterial=ext=>['md','pdf','png'].includes(ext);
-export class VaultInstallerModal{open(){}};export class CardTaskModal{constructor(app,engine,open,end,file){this.file=file;globalThis.entryTasks.push(this);}open(){}};
+export class VaultInstallerModal{open(){}};export class CardTaskModal{constructor(app,engine,open,end,file){this.file=file;this.read=open;globalThis.entryTasks.push(this);}open(){}};
 export class ReadingRecordsModal{constructor(app,store,current){this.current=current;globalThis.entryRecords.push(this);}open(){}};
 export class InstructionModal{open(){globalThis.entryTools.push('export');}};export const selectPackage=()=>globalThis.entryTools.push('check');export const previewMetadataMigration=()=>globalThis.entryTools.push('migrate');
 export const legacyMetadata=body=>body.includes('Sources:');export const splitFrontmatter=text=>({body:text});export const ask=async()=>null;
@@ -29,8 +29,8 @@ test('five primary commands are visible by default; advanced commands are opt-in
  const tools=plugin.tabs[0].tools;await tools.saveEnabled(true);assert.ok(visible().includes('导出 Agent 说明'));assert.equal(entrySaved.advancedCommands,true);await tools.saveEnabled(false);assert.equal(visible().length,5);
  cmd('export-agent-instructions').checkCallback(false);assert.deepEqual(entryTools,[]);tools.tools.find(t=>t.name==='导出 Agent 说明').run();assert.deepEqual(entryTools,['export']);
 });
-test('unified organize command carries current file; no file still opens task chooser; discussion can choose a card',async()=>{
- const {plugin,cmd,file,setActive}=await setup();cmd('open-card-tasks').callback();assert.equal(entryTasks[0].file,file);
+test('global organize opens empty preparation instead of importing the focused file; discussion can choose a card',async()=>{
+ const {plugin,cmd,file,setActive}=await setup();cmd('open-card-tasks').callback();assert.equal(entryTasks[0].file,undefined);
  // A new plugin instance has no open task modal.
  const next=await setup();next.setActive(null,null);next.cmd('open-card-tasks').callback();assert.equal(entryTasks[0].file,undefined);
  next.cmd('ask-agent-current-card').callback();await tick();assert.equal(entryChoosers.at(-1).placeholder,'选择要讨论的卡片');entryChoosers.at(-1).chosen('示例.md');await tick();assert.equal(entryContexts.at(-1)[0],'示例.md');
@@ -38,4 +38,8 @@ test('unified organize command carries current file; no file still opens task ch
 test('recovery command only appears when drafts exist; records receive the active reading snapshot',async()=>{
  const {plugin,cmd,setActive}=await setup();assert.equal(cmd('restore-card-edit').checkCallback(true),false);plugin.store.data.drafts=[{id:'draft',path:'示例.md',base:'',text:'保留'}];assert.equal(cmd('restore-card-edit').checkCallback(true),true);
  const snapshot={schemaVersion:1,id:'session',name:'当前',rootNodeId:'r',activeNodeId:'r',nodes:[{nodeId:'r',parentId:null,filePath:'示例.md'}]};globalThis.entrySnapshot=snapshot;setActive(new entryClasses.ReadingView(),null);cmd('restore-reading-path').callback();assert.deepEqual(entryRecords[0].current,snapshot);
+});
+
+test('opening an existing task entry reuses its reading tab without resetting its tree',async()=>{
+ const {plugin,cmd}=await setup(),view=new entryClasses.ReadingView(),leaf={view};globalThis.entrySnapshot={rootNodeId:'1',nodes:[{nodeId:'1',filePath:'Cards/入口.md'},{nodeId:'2',filePath:'Cards/子卡.md'}]};let revealed;plugin.app.workspace.getLeavesOfType=()=>[leaf];plugin.app.workspace.revealLeaf=async l=>revealed=l;cmd('open-card-tasks').callback();await entryTasks[0].read({path:'Cards/入口.md'});assert.equal(revealed,leaf);assert.equal(entrySnapshot.nodes.length,2);
 });
