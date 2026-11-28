@@ -194,3 +194,28 @@ test('publish from footer opens reading only after confirmed successful writes',
 test('binary material import automatically extracts locally, never recognizes until explicitly requested',async()=>{
  dom();const f=await setup(),r=importedRecord(),calls=[],materials={...importedService(r),start:async()=>{calls.push('start');return r;},extract:async()=>{calls.push('local');},list:()=>[]},modal=new m.CardTaskModal(f.app,f.engine,async()=>{},()=>{},undefined,materials);await modal.open();await modal.run(()=>modal.importExternal({name:'原创.pdf',size:10,arrayBuffer:async()=>new ArrayBuffer(10)}));assert.deepEqual(calls,['start','local']);assert.equal(modal.form.text,text);assert.equal(f.requests.length,0);assert.equal(modal.startStage,'prepare');modal.close();
 });
+
+test('closing or stopping after publish starts suppresses a late reading navigation without undoing saved files',async()=>{
+ for(const stop of ['close','stop']){
+  dom();const f=await trialComplete(),opened=[],modal=new m.CardTaskModal(f.app,f.engine,async file=>opened.push(file.path),()=>{});modal.task=f.task;await modal.open();await clickTask(modal,'预览并确认保存');
+  const save=f.store.save.bind(f.store);let started,release;const ready=new Promise(r=>started=r);f.store.save=async task=>{await save(task);if(task.status==='complete'){started();await new Promise(r=>release=r);}};
+  const button=[...modal.contentEl.querySelectorAll('button')].find(b=>b.textContent==='确认保存并开始阅读');button.click();await ready;
+  if(stop==='close')modal.close();else [...modal.contentEl.querySelectorAll('button')].find(b=>b.textContent==='停止当前操作').click();
+  release();while(modal.working)await new Promise(r=>setImmediate(r));assert.equal(f.task.status,'complete');assert.equal(opened.length,0);assert.equal(f.task.written.length,5);if(!modal.closed)modal.close();
+ }
+});
+test('an interrupted source preparation restores the first stage until source persistence succeeds',async()=>{
+ dom();const f=await trialSetup();f.task.preparingSource=true;await f.store.save(f.task);const modal=new m.CardTaskModal(f.app,f.engine,async()=>{},()=>{});modal.task=await f.store.load(f.store.path(f.task.id));await modal.open();assert.match(modal.contentEl.querySelector('[aria-current="step"]').textContent,/准备材料/);assert.ok(!modal.contentEl.textContent.includes('先试拆样卡'));await clickTask(modal,'继续保存材料');assert.match(modal.contentEl.querySelector('[aria-current="step"]').textContent,/确认拆法/);assert.equal(f.requests.length,0);modal.close();
+});
+test('an adopted import remains reachable from its task without changing the old source or requesting a model',async()=>{
+ dom();const f=await trialSetup(),r=importedRecord(),service={...importedService(r),list:()=>[],busy:()=>false,load:async()=>structuredClone(r)};f.task.source.import=service.flatten().provenance;await f.store.save(f.task);const before=f.files.get(f.store.path(f.task.id)).text;const modal=new m.CardTaskModal(f.app,f.engine,async()=>{},()=>{},undefined,service);modal.task=f.task;await modal.open();await clickTask(modal,'继续提取或识别原文件（另建任务）');assert.equal(modal.task,null);assert.equal(modal.imported.id,r.id);assert.equal(modal.startStage,'prepare');assert.equal(f.files.get(f.store.path(f.task.id)).text,before);assert.equal(f.requests.length,0);assert.match(modal.contentEl.textContent,/示例.pdf/);modal.close();
+});
+
+test('failed or late adopted-import recovery leaves the saved task intact and never sends material',async()=>{
+ for(const outcome of ['failure','close']){
+  dom();const f=await trialSetup(),r=importedRecord();let started,release;const ready=new Promise(r=>started=r);const service={...importedService(r),list:()=>[],busy:()=>false,load:async()=>{started();await new Promise(r=>release=r);if(outcome==='failure')throw Error('导入记录不存在');return structuredClone(r);}};f.task.source.import=service.flatten().provenance;await f.store.save(f.task);const before=f.files.get(f.store.path(f.task.id)).text,modal=new m.CardTaskModal(f.app,f.engine,async()=>{},()=>{},undefined,service);modal.task=f.task;await modal.open();const button=[...modal.contentEl.querySelectorAll('button')].find(b=>b.textContent==='继续提取或识别原文件（另建任务）');button.click();await ready;if(outcome==='close')modal.close();release();while(modal.working)await new Promise(r=>setImmediate(r));assert.equal(modal.task,f.task);assert.equal(modal.imported,null);assert.equal(f.files.get(f.store.path(f.task.id)).text,before);assert.equal(f.requests.length,0);if(!modal.closed){assert.match(modal.contentEl.textContent,/导入记录不存在/);modal.close();}
+ }
+});
+test('a failed final write remains recoverable after reload and cannot open reading early or duplicate output',async()=>{
+ dom();const f=await trialComplete(),opened=[],modal=new m.CardTaskModal(f.app,f.engine,async file=>opened.push(file.path),()=>{});modal.task=f.task;await modal.open();await clickTask(modal,'预览并确认保存');f.fail(m.taskCardPath(f.task,f.task.cards[1]));await clickTask(modal,'确认保存并开始阅读');assert.equal(opened.length,0);assert.equal(modal.task.status,'writing');assert.equal(modal.task.written.length,1);const first=modal.task.written[0],bytes=f.files.get(first).text,calls=f.requests.length;modal.close();await new Promise(r=>setImmediate(r));const restored=await f.store.load(f.store.path(f.task.id)),next=new m.CardTaskModal(f.app,f.engine,async file=>opened.push(file.path),()=>{});next.task=restored;await next.open();assert.match(next.contentEl.querySelector('[aria-current="step"]').textContent,/生成并阅读/);await clickTask(next,'确认继续写入并阅读');assert.equal(restored.status,'complete');assert.equal(f.requests.length,calls);assert.equal(f.files.get(first).text,bytes);assert.equal(f.created.filter(p=>p===first).length,1);assert.deepEqual(opened,[m.taskEntryPath(restored)]);
+});
