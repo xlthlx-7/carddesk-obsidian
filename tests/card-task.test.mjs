@@ -247,3 +247,16 @@ test('validation shows its actionable cause without expanding technical details 
 test('authentication and quota failures direct users to settings or waiting instead of blind retries',async()=>{
  for(const [cause,expected] of [['API Key 不可用',/设置 → 接页 → AI 服务/],['API 返回 429',/不要连续重试/]]){dom();const f=await trialSetup(),modal=new m.CardTaskModal(f.app,f.engine,async()=>{},()=>{});modal.task=f.task;await modal.open();f.answers.push(()=>{throw Error(cause);});await clickTask(modal,'生成结构建议');assert.match(modal.recovery.next,expected);assert.equal(f.requests.length,1);modal.close();}
 });
+
+test('stopping while an output folder is being prepared creates no later card file and remains resumable',async()=>{
+ const f=await generated();const createFolder=f.app.vault.createFolder;let begin,release;const ready=new Promise(r=>begin=r),gate=new Promise(r=>release=r);f.app.vault.createFolder=async p=>{if(p===f.task.cardsRoot){begin();await gate;}await createFolder(p);};const work=f.engine.publish(f.task);await ready;f.engine.stop(f.task.id);release();await assert.rejects(work,/停止/);assert.equal(f.task.status,'writing');assert.equal(f.task.written.length,0);assert.ok(!f.created.some(p=>p.startsWith(f.task.cardsRoot+'/')));const restored=await f.store.load(f.store.path(f.task.id));assert.equal(restored.status,'writing');assert.equal(restored.written.length,0);f.app.vault.createFolder=createFolder;const calls=f.requests.length;await f.engine.publish(restored);assert.equal(restored.status,'complete');assert.equal(f.requests.length,calls);
+});
+test('stopping during source verification does not run the requested task operation',async()=>{
+ const f=await setup(),read=f.app.vault.read;let begin,release,ran=false;const ready=new Promise(r=>begin=r),gate=new Promise(r=>release=r);f.app.vault.read=async file=>{if(file.path===f.task.source.path){begin();await gate;}return read(file);};const work=f.engine.action(f.task,async()=>{ran=true;});await ready;f.engine.stop(f.task.id);release();await assert.rejects(work,/停止/);assert.equal(ran,false);assert.equal(f.requests.length,0);assert.equal(f.task.status,'draft');
+});
+test('stopping during request journaling does not dispatch even an already-aborted model request',async()=>{
+ const f=await setup();const process=f.app.vault.process;let begin,release;const ready=new Promise(r=>begin=r),gate=new Promise(r=>release=r);f.app.vault.process=async(file,cb)=>{const next=cb(f.files.get(file.path).text);if(JSON.parse(next).ai?.history.at(-1)?.status==='pending'){begin();await gate;}return process(file,()=>next);};f.answers.push(plan());const work=f.engine.plan(f.task);await ready;f.engine.stop(f.task.id);release();await assert.rejects(work,/停止/);assert.equal(f.requests.length,0);assert.equal(f.task.plan.length,0);assert.equal(f.task.ai.history.at(-1).status,'error');
+});
+test('draft tasks with frozen artifacts or written progress are rejected on recovery for both task versions',async()=>{
+ for(const setupTask of [generated,trialComplete]){const f=await setupTask();await f.engine.publish(f.task);const raw=structuredClone(f.task);raw.status='draft';assert.throws(()=>m.validateTask(raw),/草稿.*写入/);f.files.get(f.store.path(f.task.id)).text=JSON.stringify(raw);await assert.rejects(new m.CardTaskStore(f.app).load(f.store.path(f.task.id)),/草稿.*写入/);}
+});

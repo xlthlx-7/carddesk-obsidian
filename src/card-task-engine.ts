@@ -26,7 +26,7 @@ export class CardTaskEngine {
   // Save an attempt before transmission; a restart never silently resends it.
   const identity=providerIdentity(settings);task.ai??={approved:identity,history:[]};if(task.ai.history.length>=300)throw Error('本任务已达300次调用记录，请新建任务');
   const record={at:new Date().toISOString(),provider:identity,status:'pending' as 'pending'|'complete'|'error'};task.ai.history.push(record);await operation?.audit();
-  try{const text=await this.agent.run(configuredRequest(settings,{prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();return text;}
+  try{if(signal.aborted)throw Error('已停止');const text=await this.agent.run(configuredRequest(settings,{prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();return text;}
   catch(error){record.status='error';await operation?.audit();throw error;}
  }
  async action(task:CardTask,work:(signal:AbortSignal,checkpoint:()=>Promise<void>)=>Promise<void>):Promise<void>{
@@ -34,7 +34,7 @@ export class CardTaskEngine {
   let durable=JSON.parse(JSON.stringify(task)) as CardTask;
   const checkpoint=async()=>{await this.store.save(task);durable=JSON.parse(JSON.stringify(task));};
   this.operations.set(controller.signal,{settings:JSON.parse(JSON.stringify(this.settings())),audit:async()=>{const ai=JSON.parse(JSON.stringify(task.ai));await this.store.save({...durable,ai});durable.ai=ai;}});
-  try{await this.source(task);await work(controller.signal,checkpoint);if(controller.signal.aborted)throw Error('已停止');task.error='';task.updatedAt=new Date().toISOString();await checkpoint();}
+  try{await this.source(task);if(controller.signal.aborted)throw Error('已停止');await work(controller.signal,checkpoint);if(controller.signal.aborted)throw Error('已停止');task.error='';task.updatedAt=new Date().toISOString();await checkpoint();}
   catch(error){for(const key of Object.keys(task))if(!Object.prototype.hasOwnProperty.call(durable,key))Reflect.deleteProperty(task,key);Object.assign(task,durable);task.error=String(error).slice(0,3000);try{await checkpoint();}catch{}throw error;}
   finally{this.operations.delete(controller.signal);this.running.delete(task.id);}
  }
@@ -90,7 +90,7 @@ export class CardTaskEngine {
   if(!task.artifacts.length){for(const a of artifacts){const f=this.app.vault.getAbstractFileByPath(a.path);if(f&&(!(f instanceof TFile)||await this.app.vault.read(f)!==a.text))throw Error('目标已存在不同内容，未写入：'+a.path);}task.artifacts=artifacts;task.status='writing';}
   // The frozen plan must be durable before any output is created, including retries.
   await checkpoint();
-  for(const a of task.artifacts){if(signal.aborted)throw Error('已停止，已完成文件保留，可继续写入');const f=this.app.vault.getAbstractFileByPath(a.path);if(f){if(!(f instanceof TFile)||await this.app.vault.read(f)!==a.text)throw Error('目标内容冲突，未覆盖：'+a.path);}else{await ensureTaskFolder(this.app,a.path);await this.app.vault.create(a.path,a.text);}if(!task.written.includes(a.path))task.written.push(a.path);await checkpoint();}
+  for(const a of task.artifacts){if(signal.aborted)throw Error('已停止，已完成文件保留，可继续写入');const f=this.app.vault.getAbstractFileByPath(a.path);if(f){if(!(f instanceof TFile)||await this.app.vault.read(f)!==a.text)throw Error('目标内容冲突，未覆盖：'+a.path);}else{await ensureTaskFolder(this.app,a.path);if(signal.aborted)throw Error('已停止，已完成文件保留，可继续写入');await this.app.vault.create(a.path,a.text);}if(!task.written.includes(a.path))task.written.push(a.path);await checkpoint();}
   await this.source(task);for(const a of task.artifacts){const file=this.app.vault.getAbstractFileByPath(a.path);if(!(file instanceof TFile)||await this.app.vault.read(file)!==a.text)throw Error('写入后文件发生变化，保留任务供核对：'+a.path);}await this.validate(task);task.status='complete';
  });}
 }

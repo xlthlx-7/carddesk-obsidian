@@ -80,6 +80,7 @@ if(!t||![1,2].includes(t.schemaVersion)||typeof t.id!=='string'||!idPattern.test
  if(!['draft','writing','complete'].includes(t.status))throw Error('任务状态无效');bounded(t.error,'任务错误',3000,true);bounded(t.updatedAt,'更新时间',100);for(const warning of t.searchWarnings)bounded(warning,'检索提示',1000);
  if(new Set(t.artifacts.map(a=>a.path)).size!==t.artifacts.length||new Set(t.written).size!==t.written.length)throw Error('重复写入目标');
  for(const a of t.artifacts){if(!(a.path.startsWith(t.cardsRoot+'/'+t.id+'/')&&safePath(a.path)&&a.path.endsWith('.md')||a.path==='Carddesk/packages/'+t.id+'.json'))throw Error('任务写入目标越界');bounded(a.text,'输出文件',100000);}
+ if(t.status==='draft'&&(t.artifacts.length||t.written.length))throw Error('草稿不能包含已冻结的写入计划或写入进度，请从备份核对任务记录');
  if(t.written.some(p=>!t.artifacts.some(a=>a.path===p))||t.status!=='draft'&&!t.artifacts.length||t.status==='complete'&&t.written.length!==t.artifacts.length)throw Error('写入进度无效');
  if(JSON.stringify(t).length>4000000)throw Error('任务超过 4 MB，请拆分材料');return JSON.parse(JSON.stringify(t));
 }
