@@ -22,3 +22,8 @@ test('report export creates unique local files and never reads task or conversat
 test('known causes distinguish capacity, coverage, invalid links, storage and cancellation',()=>{
  for(const [message,code]of [['已停止','stopped'],['API Key 无效','auth'],['API 额度不足','quota'],['API 请求受限','rate_limit'],['API 响应超时','timeout'],['TLS证书失败','network'],['API 输出被截断','truncated'],['API 流式连接提前结束','truncated'],['目录无权限 EACCES','storage'],['本批上下文超过字符','context'],['来源覆盖遗漏','coverage'],['关联目标无效','links'],['卡片数量不符','identity'],['ENOSPC','storage']])assert.equal(m.diagnosticCode(Error(message),'validation'),code);
 });
+
+
+test('plan detail allowlist keeps numeric counters and safe enums while dropping arbitrary values',async()=>{
+ const s=await setup();await s.log.record({stage:'task-plan',status:'error',code:'plan_empty',themeIndex:2,actualCount:0,limit:30,fieldState:'empty',valueType:'object'});const first=(await s.log.report()).events[0];assert.equal(first.themeIndex,2);assert.equal(first.actualCount,0);assert.equal(first.fieldState,'empty');await s.log.record({stage:'task-plan',status:'error',themeIndex:'PRIVATE',actualCount:Infinity,limit:-1,fieldState:'PRIVATE',valueType:'PRIVATE'});const second=(await s.log.report()).events[1];assert.equal(second.themeIndex,undefined);assert.equal(second.fieldState,undefined);assert.ok(!s.raw().includes('PRIVATE'));
+});

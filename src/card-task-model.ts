@@ -1,3 +1,4 @@
+import {PlanValidationError} from './diagnostics';
 import {AgentMetadata,ProviderIdentity,validateIdentity,validateMetadata} from './agent-provider';
 import {binaryHash} from './material-hash';
 import {TaskPreferences,ExcludedUnit,QuoteRange,defaultPreferences,validatePreferences,validateQuotes,taskCardBody} from './task-options';
@@ -43,8 +44,8 @@ function unitIds(value:unknown,allowed:Set<number>):asserts value is number[]{if
 export function parseTaskPlan(text:string,units:SourceUnit[],document=false):TaskSection[]{
  const raw=taskJson(text);if(!Array.isArray(raw.sections)||!raw.sections.length||raw.sections.length>(document?100:10))throw Error(document?'结构需包含1～100个主题':'结构需包含 1～10 个主题');
  const allowed=new Set(units.map(u=>u.id)),seen=new Set<number>();let total=0;
- const plan=raw.sections.map((s:any,i:number)=>{plainLabel(s.title,'主题标题');plainLabel(s.question,'核心问题',500);unitIds(s.unitIds,allowed);if(!Number.isInteger(s.count)||s.count<1||s.count>10)throw Error('每批需为 1～10 张卡');total+=s.count;for(const id of s.unitIds){if(seen.has(id))throw Error('结构重复分配原文片段 '+id);seen.add(id);}return {id:'p'+(i+1),title:s.title,question:s.question,unitIds:s.unitIds,count:s.count};});
- if(total>(document?300:30)||seen.size!==allowed.size)throw Error(document?'整份任务最多300张卡，结构必须覆盖已规划的原文片段':'单任务最多 30 张卡，结构必须覆盖全部原文片段');return plan;
+ const plan=raw.sections.map((s:any,i:number)=>{plainLabel(s.title,'主题标题');plainLabel(s.question,'核心问题',500);unitIds(s.unitIds,allowed);if(!Number.isInteger(s.count)||s.count<1)throw new PlanValidationError('plan_field','第'+(i+1)+'个主题的卡数必须为正整数',{themeIndex:i+1,fieldState:'invalid-count'});if(s.count>(document?300:30))throw new PlanValidationError('plan_budget','第'+(i+1)+'个主题卡数超过任务总量上限',{themeIndex:i+1,actualCount:s.count,limit:document?300:30});total+=s.count;for(const id of s.unitIds){if(seen.has(id))throw Error('结构重复分配原文片段 '+id);seen.add(id);}return {id:'p'+(i+1),title:s.title,question:s.question,unitIds:s.unitIds,count:s.count};});
+ if(total>(document?300:30))throw new PlanValidationError('plan_budget','结构合计'+total+'张卡，超过任务总量上限'+(document?300:30),{actualCount:total,limit:document?300:30});if(seen.size!==allowed.size)throw Error('结构必须覆盖全部已纳入的原文片段');return plan;
 }
 export const taskPreferences=(t:Pick<CardTask,'preferences'>)=>t.preferences?validatePreferences(t.preferences):defaultPreferences();
 export function pageNumberOnly(text:string){const label=/^【PDF 第(\d+)页；(?:本地提取|模型识别，待核对)】\s*/.exec(text),clean=text.replace(/^【PDF 第\d+页；(?:本地提取|模型识别，待核对)】\s*/, '').trim();if(/^\d{1,5}$/.test(clean))return !!label&&Number(label[1])===Number(clean);return /^(?:第\s*\d{1,5}\s*页(?:\s*[\/／]\s*(?:共\s*)?\d{1,5}\s*页?)?|page\s*\d{1,5}(?:\s*of\s*\d{1,5})?)$/i.test(clean);}
@@ -84,7 +85,7 @@ if(!t||![1,2,3].includes(t.schemaVersion)||typeof t.id!=='string'||!idPattern.te
  if(t.schemaVersion===3&&!t.plan.length&&plannedUnits.length)parseTaskStructure(JSON.stringify({sections:[],excludedUnits:t.excludedUnits}),plannedUnits,preferences,true,true);
  if(t.schemaVersion>=2)validateTrial(t);else if(t.trial!==undefined)throw Error('旧任务不能包含试拆状态');
  const pids=new Set(t.plan.map(s=>s.id));if(t.generated.some(id=>!pids.has(id))||new Set(t.generated).size!==t.generated.length)throw Error('批次记录无效');
- const ids=new Set<string>();for(const c of t.cards){if(ids.has(c.id))throw Error('卡片编号重复');ids.add(c.id);const section=t.plan.find(s=>s.id===c.sectionId);if(!section||t.schemaVersion===1&&!t.generated.includes(c.sectionId)||!new RegExp('^'+section.id+'-c([1-9]|10)$').test(c.id))throw Error('卡片不属于已完成批次');plainLabel(c.title,'卡片标题');bounded(c.body,'卡片正文',preferences.mode==='outline'?1000:4000,preferences.mode==='excerpt');unitIds(c.unitIds,new Set(section.unitIds));if(t.trial){const slot=t.trial.slots.find(s=>s.id===c.id);if(!slot||!sameIds(c.unitIds,slot.unitIds))throw Error('卡片来源与固定计划不符');}if(!['create','skip','reuse'].includes(c.mode)||c.mode==='reuse'&&(!safePath(c.reusePath)||!c.reusePath.endsWith('.md')))throw Error('卡片处理方式无效');if(!Array.isArray(c.links)||c.links.length>8)throw Error('卡片关联无效');if(preferences.mode==='excerpt'){validateQuotes(c.quotes,c.unitIds,units,t.source.text);bounded(taskCardBody(t.source.text,c),'摘录与说明',4000);}else if(c.quotes!==undefined)throw Error('摘录与模式不一致');}
+ const ids=new Set<string>();for(const c of t.cards){if(ids.has(c.id))throw Error('卡片编号重复');ids.add(c.id);const section=t.plan.find(s=>s.id===c.sectionId);if(!section||t.schemaVersion===1&&!t.generated.includes(c.sectionId)||!new RegExp('^'+section.id+'-c([1-9][0-9]{0,2})$').test(c.id)||Number(c.id.slice(section.id.length+2))>section.count)throw Error('卡片不属于已完成批次');plainLabel(c.title,'卡片标题');bounded(c.body,'卡片正文',preferences.mode==='outline'?1000:4000,preferences.mode==='excerpt');unitIds(c.unitIds,new Set(section.unitIds));if(t.trial){const slot=t.trial.slots.find(s=>s.id===c.id);if(!slot||!sameIds(c.unitIds,slot.unitIds))throw Error('卡片来源与固定计划不符');}if(!['create','skip','reuse'].includes(c.mode)||c.mode==='reuse'&&(!safePath(c.reusePath)||!c.reusePath.endsWith('.md')))throw Error('卡片处理方式无效');if(!Array.isArray(c.links)||c.links.length>8)throw Error('卡片关联无效');if(preferences.mode==='excerpt'){validateQuotes(c.quotes,c.unitIds,units,t.source.text);bounded(taskCardBody(t.source.text,c),'摘录与说明',4000);}else if(c.quotes!==undefined)throw Error('摘录与模式不一致');}
  if(t.trial&&!sameIds(t.generated,completedSections(t)))throw Error('主题进度与已生成卡片不符');
  for(const id of t.generated){const cards=t.cards.filter(c=>c.sectionId===id),section=t.plan.find(s=>s.id===id)!;if(cards.length!==section.count)throw Error('已完成批次的卡片数不一致');const covered=new Set(cards.flatMap(c=>c.unitIds));if(section.unitIds.some(id=>!covered.has(id)))throw Error('已完成批次遗漏来源片段');}
  for(const c of t.cards)for(const l of c.links){if(!ids.has(l.targetId)||l.targetId===c.id||typeof l.approved!=='boolean')throw Error('内部关联无效');plainLabel(l.text,'链接文字');bounded(l.reason,'关联理由',500);}
@@ -141,7 +142,13 @@ export function newSampleTask(...args:Parameters<typeof newTask>):CardTask {
 }
 export function parseSlotStructure(text:string,t:CardTask,units:SourceUnit[]=taskSourceUnits(t)):{plan:TaskSection[];excludedUnits:ExcludedUnit[];slots:TaskSlot[]}{
  const raw=taskJson(text);if(!Array.isArray(raw.sections))throw Error('缺少主题结构');
- for(const section of raw.sections)if(!Array.isArray(section.cards)||!section.cards.length||section.cards.length>10)throw Error('每主题需规划1～10张卡');
+ const limit=t.schemaVersion===3?t.book!.maxCards:30;let total=0;
+ for(const [i,section] of raw.sections.entries()){
+  if(!section||typeof section!=='object'||!Object.prototype.hasOwnProperty.call(section,'cards'))throw new PlanValidationError('plan_field','第'+(i+1)+'个主题缺少cards卡片数组',{themeIndex:i+1,fieldState:'missing',valueType:'undefined'});
+  if(!Array.isArray(section.cards))throw new PlanValidationError('plan_field','第'+(i+1)+'个主题的cards必须为数组',{themeIndex:i+1,fieldState:'not-array',valueType:section.cards===null?'null':typeof section.cards as any});
+  if(!section.cards.length)throw new PlanValidationError('plan_empty','第'+(i+1)+'个主题的cards为空；请规划卡片或明确处理该主题来源',{themeIndex:i+1,actualCount:0,fieldState:'empty'});
+  total+=section.cards.length;if(total>limit)throw new PlanValidationError('plan_budget','卡片计划合计'+total+'张，超过任务总量上限'+limit,{themeIndex:i+1,actualCount:total,limit});
+ }
  const structure=parseTaskStructure(JSON.stringify({sections:raw.sections.map((s:any)=>({...s,count:s.cards.length})),excludedUnits:raw.excludedUnits}),units,taskPreferences(t),t.schemaVersion===3);
  const slots:TaskSlot[]=[];for(const [i,s] of structure.plan.entries()){
   const covered=new Set<number>();for(const [j,c] of raw.sections[i].cards.entries()){

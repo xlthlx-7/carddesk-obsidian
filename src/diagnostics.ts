@@ -5,6 +5,9 @@ export interface DiagnosticContext {stage:DiagnosticStage;phase?:DiagnosticPhase
 const stages:DiagnosticStage[]=['agent','connection','models','chat','chat-card','material-import','material-extract','material-recognize','task-settings','task-plan','document-digest','document-outline','document-plan','task-sample','task-generate','task-relations','task-search','task-inspect','task-publish','task-source'];
 const phases:DiagnosticPhase[]=['operation','request','validation','source','save','write'];
 const reasons={
+ plan_field:['主题卡片字段缺失或类型错误','检查报告中的主题序号与fieldState；核对模型结构化输出能力后手动重试该批，不自动猜测或补造卡片。'],
+ plan_empty:['主题没有规划任何卡片','该主题必须规划卡片，或将来源明确归入其他主题/取舍记录；不会自动丢弃空主题的来源。'],
+ plan_budget:['卡片计划超过可用总量预算','按报告limit与actualCount核对任务/材料批次预算，调整规模或拆法后明确继续；不截断卡片列表。'],
  stopped:['用户停止或操作已取消','从最近任务核对已保存进度后手动继续；不会自动重发。'],
  auth:['密钥不可用或访问权限不足','在AI服务设置核对Key与模型权限，保存后测试连接；不要把Key写入报告。'],
  quota:['账户额度不足','检查服务商账户额度，处理后手动继续。'],
@@ -26,9 +29,13 @@ const reasons={
  unknown:['未分类异常（原始错误不进入日志）','查看页面具体原因，导出报告并说明操作步骤；重新打开核对进度后再继续。']
 } as const;
 export type DiagnosticCode=keyof typeof reasons;
-export interface DiagnosticEvent {id:string;at:string;operationId:string;stage:DiagnosticStage;phase:DiagnosticPhase;status:'complete'|'error'|'stopped';durationMs:number;taskId?:string;batch?:string;saved?:number;total?:number;provider?:'openai'|'compatible'|'codex';httpStatus?:number;code?:DiagnosticCode;reason?:string;recovery?:string;}
+export interface PlanFailureDetails {themeIndex?:number;actualCount?:number;limit?:number;fieldState?:'missing'|'not-array'|'empty'|'invalid-count';valueType?:'null'|'object'|'string'|'number'|'boolean'|'undefined';}
+export class PlanValidationError extends Error {constructor(readonly diagnosticCode:'plan_field'|'plan_empty'|'plan_budget',message:string,readonly details:PlanFailureDetails={}){super(message);this.name='PlanValidationError';}}
+export function diagnosticDetails(error:unknown):PlanFailureDetails{return error instanceof PlanValidationError?error.details:{};}
+export interface DiagnosticEvent extends PlanFailureDetails {id:string;at:string;operationId:string;stage:DiagnosticStage;phase:DiagnosticPhase;status:'complete'|'error'|'stopped';durationMs:number;taskId?:string;batch?:string;saved?:number;total?:number;provider?:'openai'|'compatible'|'codex';httpStatus?:number;code?:DiagnosticCode;reason?:string;recovery?:string;}
 const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
 export function diagnosticCode(error:unknown,phase:DiagnosticPhase='operation'):DiagnosticCode {
+ if(error instanceof PlanValidationError)return error.diagnosticCode;
  if(error instanceof SyntaxError)return 'json';
  const s=error instanceof Error?error.message:typeof error==='string'?error:'';
  if(/已停止|取消|aborted/i.test(s))return 'stopped';
@@ -52,6 +59,9 @@ function safeEvent(input:Partial<DiagnosticEvent>):DiagnosticEvent {
  const e:DiagnosticEvent={id:uuid(input.id)?input.id:crypto.randomUUID(),at:typeof input.at==='string'&&/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(input.at)?input.at:new Date().toISOString(),operationId:uuid(input.operationId)?input.operationId:crypto.randomUUID(),stage:stages.includes(input.stage!)?input.stage!:'agent',phase:phases.includes(input.phase!)?input.phase!:'operation',status:['complete','error','stopped'].includes(input.status!)?input.status!:'error',durationMs:Number.isSafeInteger(input.durationMs)&&input.durationMs!>=0?Math.min(input.durationMs!,86400000):0};
  if(uuid(input.taskId))e.taskId=input.taskId;
  if(typeof input.batch==='string'&&/^(?:b[1-9]\d*|p[1-9]\d*(?:-c[1-9]\d*)?|page-[1-9]\d*|file-[1-9]\d*|group-[1-9]\d*)(?:,(?:p[1-9]\d*-c[1-9]\d*)){0,9}$/.test(input.batch)&&input.batch.length<=150)e.batch=input.batch;
+ for(const k of ['themeIndex','actualCount','limit'] as const)if(Number.isSafeInteger(input[k])&&input[k]!>=0&&input[k]!<=1000000)e[k]=input[k];
+ if(['missing','not-array','empty','invalid-count'].includes(input.fieldState!))e.fieldState=input.fieldState;
+ if(['null','object','string','number','boolean','undefined'].includes(input.valueType!))e.valueType=input.valueType;
  for(const k of ['saved','total'] as const)if(Number.isSafeInteger(input[k])&&input[k]!>=0&&input[k]!<=100000)e[k]=input[k];
  if(['openai','compatible','codex'].includes(input.provider!))e.provider=input.provider;
  if(Number.isInteger(input.httpStatus)&&input.httpStatus!>=100&&input.httpStatus!<=599)e.httpStatus=input.httpStatus;
@@ -64,7 +74,7 @@ export class Diagnostics {
  private warn(){try{this.warning();}catch{}}
  async load(){try{const text=await this.io.read();if(text!==null){if(text.length>1000000)throw Error();const v=JSON.parse(text);if(v.schemaVersion!==1||!Array.isArray(v.events)||v.events.length>500)throw Error();this.events=v.events.map((e:any)=>safeEvent(e??{}));}}catch{this.blocked=true;this.failed=true;this.warn();}}
  async record(input:Partial<DiagnosticEvent>){const e=safeEvent(input);const next=this.queue.then(async()=>{this.events.push(e);this.events=this.events.slice(-500);if(this.blocked)return;try{await this.io.write(JSON.stringify({schemaVersion:1,events:this.events}));}catch{if(!this.failed)this.warn();this.failed=true;}});this.queue=next.catch(()=>{});await next.catch(()=>{});}
- async run<T>(context:DiagnosticContext,work:()=>Promise<T>,transport?:{provider?:'openai'|'compatible'|'codex';httpStatus?:number}):Promise<T>{const started=Date.now(),operationId=context.operationId??crypto.randomUUID();try{const result=await work();await this.record({...context,...transport,operationId,status:'complete',durationMs:Date.now()-started});return result;}catch(error){const code=diagnosticCode(error,context.phase);await this.record({...context,...transport,operationId,status:code==='stopped'?'stopped':'error',durationMs:Date.now()-started,code});throw error;}}
+ async run<T>(context:DiagnosticContext,work:()=>Promise<T>,transport?:{provider?:'openai'|'compatible'|'codex';httpStatus?:number}):Promise<T>{const started=Date.now(),operationId=context.operationId??crypto.randomUUID();try{const result=await work();await this.record({...context,...transport,operationId,status:'complete',durationMs:Date.now()-started});return result;}catch(error){const code=diagnosticCode(error,context.phase);await this.record({...context,...transport,operationId,status:code==='stopped'?'stopped':'error',durationMs:Date.now()-started,code,...diagnosticDetails(error)});throw error;}}
  async report(){await this.queue;return {schemaVersion:1,generatedAt:new Date().toISOString(),pluginVersion:'0.5.0',scope:'current-vault-last-500-events',storage:this.blocked?'unreadable-existing-journal':this.failed?'write-failed-memory-included':'ok',privacy:'No keys, source text, prompts, chat bodies, raw errors, file names, URLs or response bodies.',readingGuide:'request/complete仅指模型请求返回；validation/error表示返回后的校验失败。save/write为本地保存与写入。saved/total为该阶段进度；batch为内部批次/卡片/页码/文件序号。最近500条可能包含同一operationId的请求与上层失败，不代表多次计费。',events:this.events.map(safeEvent)};}
 }
 const journals=new WeakMap<App,Diagnostics>();

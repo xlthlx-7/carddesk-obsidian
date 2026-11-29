@@ -1,4 +1,4 @@
-import {diagnostics,diagnosticCode,DiagnosticContext,DiagnosticStage} from './diagnostics';
+import {diagnostics,diagnosticCode,diagnosticDetails,DiagnosticContext,DiagnosticStage} from './diagnostics';
 import {TaskPreferences,validatePreferences,preferencesPrompt,taskCardBody} from './task-options';
 import {binaryHash} from './material-hash';
 import {App, TFile} from 'obsidian';
@@ -43,7 +43,7 @@ export class CardTaskEngine {
   this.diagnosticContexts.set(task,{stage:'task-source',phase:'source',taskId:task.id,operationId:crypto.randomUUID()});
   const started=Date.now();
   try{await this.source(task);if(controller.signal.aborted)throw Error('已停止');this.trace(task,'task-settings');await work(controller.signal,checkpoint);if(controller.signal.aborted)throw Error('已停止');task.error='';task.updatedAt=new Date().toISOString();await checkpoint();}
-  catch(error){for(const key of Object.keys(task))if(!Object.prototype.hasOwnProperty.call(durable,key))Reflect.deleteProperty(task,key);Object.assign(task,durable);task.error=String(error).slice(0,3000);const context=this.diagnosticContexts.get(task)!;await diagnostics(this.app)?.record({...context,status:controller.signal.aborted?'stopped':'error',durationMs:Date.now()-started,...this.diagnosticProgress(durable,context),code:diagnosticCode(error,context.phase)});try{await checkpoint();}catch{}throw error;}
+  catch(error){for(const key of Object.keys(task))if(!Object.prototype.hasOwnProperty.call(durable,key))Reflect.deleteProperty(task,key);Object.assign(task,durable);task.error=String(error).slice(0,3000);const context=this.diagnosticContexts.get(task)!;await diagnostics(this.app)?.record({...context,status:controller.signal.aborted?'stopped':'error',durationMs:Date.now()-started,...this.diagnosticProgress(durable,context),code:diagnosticCode(error,context.phase),...diagnosticDetails(error)});try{await checkpoint();}catch{}throw error;}
   finally{this.operations.delete(controller.signal);this.running.delete(task.id);}
  }
  async configure(task:CardTask,preferences:TaskPreferences,focus:string):Promise<void>{await this.action(task,async()=>{this.trace(task,'task-settings');
