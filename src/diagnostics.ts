@@ -18,6 +18,7 @@ const reasons={
  storage:['本地文件读取或写入失败','检查目录权限、磁盘与同步状态；重新打开核对已落盘进度后继续。'],
  provider:['服务或模型配置不匹配','核对AI服务配置；换服务须在任务中明确确认。'],
  service:['模型服务返回异常','检查服务商状态，稍后手动继续。'],
+ review:['材料取舍尚未人工核对','查看材料取舍记录中的原文和理由，明确确认或重新规划；不必直接重试模型。'],
  coverage:['模型结果遗漏或错误分配来源片段','重试本批并核对拆法；原文快照与已有卡片保留，覆盖校验不会自动放宽。'],
  links:['模型返回未授权、重复或无效关联','重试关联检查，或在正文已齐全时明确跳过关联；不会自动采用无效链接。'],
  identity:['模型返回的卡片或批次编号、数量不符','重试当前批次，检查模型结构化输出能力；不混入错误批次内容。'],
@@ -37,6 +38,8 @@ export function diagnosticCode(error:unknown,phase:DiagnosticPhase='operation'):
  if(/截断|未完整|提前结束|输出未完成|回复超过/.test(s))return 'truncated';
  if(/连接|网络|代理|证书|TLS|DNS/.test(s))return 'network';
  if(/上下文|超过.*字符|超过.*片段|超过.*批次|超过.*上限/.test(s))return 'context';
+ if(/待核对的略过/.test(s))return 'review';
+ if(/略过片段/.test(s))return 'coverage';
  if(/遗漏|覆盖.*来源|来源.*覆盖|来源编号|分配.*片段/.test(s))return 'coverage';if(/关联.*无效|关联.*重复|关联目标|未授权.*目标|阅读入口|内链/.test(s))return 'links';if(/编号|数量|身份/.test(s)&&phase==='validation')return 'identity';
  if(/JSON|json/.test(s))return 'json';
  if(/变化|丢失|冲突|已存在|已移|外部修改|不同内容/.test(s))return 'conflict';
