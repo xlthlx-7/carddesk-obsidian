@@ -7,7 +7,7 @@ export type TrialAdjustment='finer'|'original'|'concise'|'custom';
 export class SampleTaskEngine extends CardTaskEngine {
  protected editable(t:CardTask){validateTask(t);if(t.schemaVersion<2||!t.trial)throw Error('旧任务继续原有批次流程；需要试拆请新建任务');if(t.status!=='draft'||t.trial.approval)throw Error('拆法已锁定；调整整体拆法请新建任务');return t.trial;}
  protected remember(t:CardTask){if(t.plan.length||t.cards.length)t.trial!.previous=trialRevision(t);}
- protected reset(t:CardTask){if(t.book){t.book.outline=[];t.book.planned=[];t.book.linksDone=[];}t.plan=[];t.excludedUnits=[];t.generated=[];t.cards=[];t.candidates=[];t.searchWarnings=[];t.trial!.slots=[];t.trial!.sampleIds=[];t.trial!.relations='pending';t.trial!.revision++;}
+ protected reset(t:CardTask){if(t.book){delete t.book.planning;t.book.outline=[];t.book.planned=[];t.book.linksDone=[];}t.plan=[];t.excludedUnits=[];t.generated=[];t.cards=[];t.candidates=[];t.searchWarnings=[];t.trial!.slots=[];t.trial!.sampleIds=[];t.trial!.relations='pending';t.trial!.revision++;}
  override async configure(t:CardTask,preferences:TaskPreferences,focus:string):Promise<void>{
   if(t.schemaVersion===1)return super.configure(t,preferences,focus);
   await this.action(t,async()=>{this.editable(t);const next=validatePreferences(preferences);bounded(focus,'整理重点/指定问题',1000,next.scope!=='focus');this.remember(t);this.reset(t);t.preferences=next;t.focus=focus;});

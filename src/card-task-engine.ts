@@ -11,7 +11,7 @@ import {readingMarkdown} from './card-metadata';
 import {displayMarkdown,legacyDisplayMarkdown} from './chat-markdown';
 export class CardTaskEngine {
  private diagnosticContexts=new WeakMap<CardTask,DiagnosticContext>();
- private diagnosticProgress(task:CardTask,context:DiagnosticContext){if(context.stage==='document-digest')return {saved:task.book?.digests.length,total:task.book?.chunks.length};if(context.stage==='document-outline')return {saved:task.book?.outline.length?1:0,total:1};if(context.stage==='document-plan')return {saved:task.book?.planned.length,total:task.book?.chunks.length};if(context.stage==='task-publish')return {saved:task.written.length,total:task.artifacts.length};return {saved:task.cards.length,total:task.trial?.slots.length};}
+ private diagnosticProgress(task:CardTask,context:DiagnosticContext){if(context.stage==='document-digest')return {saved:task.book?.digests.length,total:task.book?.chunks.length};if(context.stage==='document-outline')return {saved:task.book?.outline.length?1:0,total:1};if(context.stage==='document-plan'){const p=task.book?.planning;return p?{saved:p.slots.length,total:p.sections.reduce((n,s)=>n+s.count,0)}:{saved:task.book?.planned.length,total:task.book?.chunks.length};}if(context.stage==='task-publish')return {saved:task.written.length,total:task.artifacts.length};return {saved:task.cards.length,total:task.trial?.slots.length};}
  protected trace(task:CardTask,stage:DiagnosticStage,batch?:string){const old=this.diagnosticContexts.get(task);this.diagnosticContexts.set(task,{stage,batch,phase:'validation',taskId:task.id,operationId:old?.operationId??crypto.randomUUID(),saved:task.cards.length,total:task.trial?.slots.length});}
 
  private running=new Map<string,AbortController>();
@@ -30,9 +30,9 @@ export class CardTaskEngine {
   if(prompt.length>140000)throw Error('本批上下文超过 140000 字符，请减少卡片或候选');if(signal.aborted)throw Error('已停止');
   // Save an attempt before transmission; a restart never silently resends it.
   const identity=providerIdentity(settings);task.ai??={approved:identity,history:[]};if(task.ai.history.length>=(task.schemaVersion===3?1200:300))throw Error('本任务调用记录达到上限，请新建任务');
-  const context=this.diagnosticContexts.get(task);if(context)context.phase='request';
+  const context=this.diagnosticContexts.get(task);if(context){context.phase='request';if(providerKind(settings)!=='codex')context.outputTokenLimit=['document-digest','document-outline','document-plan','task-plan'].includes(context.stage)?settings.api?.planningMaxOutputTokens??8192:settings.api?.maxOutputTokens;}
   const record={at:new Date().toISOString(),provider:identity,status:'pending' as 'pending'|'complete'|'error'};task.ai.history.push(record);await operation?.audit();
-  try{if(signal.aborted)throw Error('已停止');const text=await this.agent.run(configuredRequest(settings,{diagnostic:context,prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();if(context)context.phase='validation';return text;}
+  try{if(signal.aborted)throw Error('已停止');const text=await this.agent.run(configuredRequest(settings,{...(context&&['document-digest','document-outline','document-plan','task-plan'].includes(context.stage)?{outputTokens:settings.api?.planningMaxOutputTokens??8192}:{}),diagnostic:context,prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();if(context)context.phase='validation';return text;}
   catch(error){record.status='error';await operation?.audit();throw error;}
  }
  async action(task:CardTask,work:(signal:AbortSignal,checkpoint:()=>Promise<void>)=>Promise<void>):Promise<void>{

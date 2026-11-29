@@ -62,3 +62,10 @@ macOS / Obsidian1.15.1 / test-vault：正常退出重开后，设置仍显示“
 ## 诊断与故障报告
 
 0.5.0开发构建可在设置→接页Carddesk→诊断与故障报告一键导出当前库最近500条脱敏事件，含阶段、批次、耗时、错误分类及恢复建议；支持的请求在收到响应时附HTTP状态。密钥前置校验失败也有记录。不会自动上传或发送模型，不包含Key、服务地址、模型名、材料/聊天正文或原始响应。历史报错无法补录，未知原因仍可能需在本机查看。见[诊断说明](DIAGNOSTICS.md)。
+
+
+## 规划专用预算与未完成原因
+
+默认输出上限继续用于聊天/正文；“规划最大输出tokens”默认8192，可在高级设置选择256～32000，须模型支持。目录和计划请求按该预算发送，旧配置不自动改写默认值。整份PDF规划先骨架再每段最多4卡清单并落盘，减少一次输出整批卡片导致的截断；普通短文本规划仍单次。
+
+Responses输出上限包含可见输出和推理tokens，原因由incomplete_details.reason读取；见[官方接口说明](https://developers.openai.com/api/reference/resources/responses/methods/create)。插件区分max_output_tokens、content_filter、max_messages、steered，兼容接口识别length/content_filter，其余固定unknown；HTTP200不代表内容完整。故障报告只保存枚举与预算数字，不保留原始错误对象/响应。提高预算可能增加消耗，供应商不支持时会报错，不自动换模型或无限重试。已经保存的清单段可恢复，未落盘结果仍可能再次计费。

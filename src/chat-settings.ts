@@ -44,7 +44,8 @@ export class ChatSettingsTab extends PluginSettingTab {
     new Setting(advanced).setName('支持图片输入').setDesc('请确认模型支持图片。关闭时不发送图片；开启不代表已验证该模型。').addToggle(t=>t.setValue(api().images).onChange(v=>api().images=v));
     new Setting(advanced).setName('图片识别模型（可选）').setDesc('留空与聊天共用模型，使用同一 API 地址和 Key。').addText(t=>t.setValue(api().visionModel).onChange(v=>api().visionModel=v.trim()));
     new Setting(advanced).setName('超时（秒）').setDesc('10～600 秒；失败保留已保存进度，不自动重试。').addText(t=>t.setValue(String(api().timeoutMs/1000)).onChange(v=>api().timeoutMs=Number(v)*1000));
-    new Setting(advanced).setName('最大输出 tokens').setDesc('256～32000，须在所选模型支持范围内；兼容接口可能有额外限制。').addText(t=>t.setValue(String(api().maxOutputTokens)).onChange(v=>api().maxOutputTokens=Number(v)));
+    new Setting(advanced).setName('默认最大输出 tokens').setDesc('256～32000，须在所选模型支持范围内；兼容接口可能有额外限制。').addText(t=>t.setValue(String(api().maxOutputTokens)).onChange(v=>api().maxOutputTokens=Number(v)));
+    new Setting(advanced).setName('规划最大输出 tokens').setDesc('仅用于目录与卡片计划，默认8192，256～32000，须在模型支持范围内；额度包括模型推理消耗，更高上限可能增加费用。正文和聊天沿用默认输出预算。').addText(t=>t.setValue(String(api().planningMaxOutputTokens??8192)).onChange(v=>api().planningMaxOutputTokens=Number(v)));
     new Setting(section).setName('连接测试').setDesc('向当前地址发送固定短文本，不读取笔记；会产生一次 API 请求，不测试图片能力。').addButton(b=>b.setButtonText('测试连接').onClick(()=>{void run(()=>temporary(async(s,signal)=>{status.setText('正在测试…');await this.services!.agent.run(configuredRequest(s,{diagnostic:{stage:'connection'},prompt:'只回复 OK，不使用工具。',signal,onText:()=>{}}));if(!signal.aborted)status.setText('文本连接成功。图片能力需在导入时单独验证；请保存配置。');}));}));
     new Setting(section).setName('清除当前密钥').setDesc('清除本次内存或 Obsidian 中该引用的密钥，其他库保持独立。').addButton(b=>b.setButtonText('清除密钥').onClick(()=>{void run(async()=>{const ref=api().keyRef;if(ref)this.services?.secrets.clear(ref);api().keyRef='';pendingKey='';await this.save(value);draw();status.setText('密钥已清除；如需使用，请重新输入。');});}));
    }

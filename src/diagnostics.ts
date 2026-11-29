@@ -1,7 +1,7 @@
 import type {App} from 'obsidian';
 export type DiagnosticStage='agent'|'connection'|'models'|'chat'|'chat-card'|'material-import'|'material-extract'|'material-recognize'|'task-settings'|'task-plan'|'document-digest'|'document-outline'|'document-plan'|'task-sample'|'task-generate'|'task-relations'|'task-search'|'task-inspect'|'task-publish'|'task-source';
 export type DiagnosticPhase='operation'|'request'|'validation'|'source'|'save'|'write';
-export interface DiagnosticContext {stage:DiagnosticStage;phase?:DiagnosticPhase;taskId?:string;batch?:string;operationId?:string;saved?:number;total?:number;}
+export interface DiagnosticContext {outputTokenLimit?:number;stage:DiagnosticStage;phase?:DiagnosticPhase;taskId?:string;batch?:string;operationId?:string;saved?:number;total?:number;}
 const stages:DiagnosticStage[]=['agent','connection','models','chat','chat-card','material-import','material-extract','material-recognize','task-settings','task-plan','document-digest','document-outline','document-plan','task-sample','task-generate','task-relations','task-search','task-inspect','task-publish','task-source'];
 const phases:DiagnosticPhase[]=['operation','request','validation','source','save','write'];
 const reasons={
@@ -14,6 +14,8 @@ const reasons={
  rate_limit:['服务商限流','稍后手动重试，保留已保存进度。'],
  timeout:['请求超时','检查网络/服务状态，核对已保存进度后手动继续；未落盘结果可能重新计费。'],
  network:['连接、代理或TLS异常','检查AI服务地址、代理和证书后测试连接；不关闭TLS校验。'],
+ filtered:['服务商内容过滤导致输出未完成','核对材料与服务商规则；不要通过增加输出预算或自动重试绕过过滤。'],
+ incomplete:['API报告未完成，具体原因未识别','查看incompleteReason并核对服务状态；保留进度后手动处理，不自动重发。'],
  truncated:['模型输出截断或超过长度限制','核对输出长度设置；减少生成规模或调整拆法，保留已有任务。'],
  context:['材料或请求超过上下文/容量限制','缩小材料范围、候选或卡片规模后重新确认；不自动截断原文。'],
  json:['返回结果不是预期JSON','核对接口协议和模型结构化输出能力，再手动重试本步骤。'],
@@ -31,10 +33,17 @@ const reasons={
 export type DiagnosticCode=keyof typeof reasons;
 export interface PlanFailureDetails {themeIndex?:number;actualCount?:number;limit?:number;fieldState?:'missing'|'not-array'|'empty'|'invalid-count';valueType?:'null'|'object'|'string'|'number'|'boolean'|'undefined';}
 export class PlanValidationError extends Error {constructor(readonly diagnosticCode:'plan_field'|'plan_empty'|'plan_budget',message:string,readonly details:PlanFailureDetails={}){super(message);this.name='PlanValidationError';}}
-export function diagnosticDetails(error:unknown):PlanFailureDetails{return error instanceof PlanValidationError?error.details:{};}
-export interface DiagnosticEvent extends PlanFailureDetails {id:string;at:string;operationId:string;stage:DiagnosticStage;phase:DiagnosticPhase;status:'complete'|'error'|'stopped';durationMs:number;taskId?:string;batch?:string;saved?:number;total?:number;provider?:'openai'|'compatible'|'codex';httpStatus?:number;code?:DiagnosticCode;reason?:string;recovery?:string;}
+export type IncompleteReason='max_output_tokens'|'length'|'content_filter'|'max_messages'|'steered'|'unknown';
+export interface FailureDetails extends PlanFailureDetails {incompleteReason?:IncompleteReason;outputTokenLimit?:number;}
+export class IncompleteResponseError extends Error {
+ readonly incompleteReason:IncompleteReason;
+ constructor(reason:unknown,readonly outputTokenLimit:number){const safe:IncompleteReason=['max_output_tokens','length','content_filter','max_messages','steered'].includes(String(reason))?reason as IncompleteReason:'unknown';super(safe==='max_output_tokens'||safe==='length'?'API 输出预算已用尽（'+outputTokenLimit+' tokens）；本段未保存，可调整规划预算后继续':safe==='content_filter'?'API 内容过滤导致输出未完成；请核对材料与服务商规则':'API 报告输出未完成（原因：'+safe+'）；已保存进度保留，请核对后手动继续');this.name='IncompleteResponseError';this.incompleteReason=safe;}
+}
+export function diagnosticDetails(error:unknown):FailureDetails{return error instanceof PlanValidationError?error.details:error instanceof IncompleteResponseError?{incompleteReason:error.incompleteReason,outputTokenLimit:error.outputTokenLimit}:{};}
+export interface DiagnosticEvent extends FailureDetails {id:string;at:string;operationId:string;stage:DiagnosticStage;phase:DiagnosticPhase;status:'complete'|'error'|'stopped';durationMs:number;taskId?:string;batch?:string;saved?:number;total?:number;provider?:'openai'|'compatible'|'codex';httpStatus?:number;code?:DiagnosticCode;reason?:string;recovery?:string;}
 const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
 export function diagnosticCode(error:unknown,phase:DiagnosticPhase='operation'):DiagnosticCode {
+ if(error instanceof IncompleteResponseError)return ['max_output_tokens','length'].includes(error.incompleteReason)?'truncated':error.incompleteReason==='content_filter'?'filtered':'incomplete';
  if(error instanceof PlanValidationError)return error.diagnosticCode;
  if(error instanceof SyntaxError)return 'json';
  const s=error instanceof Error?error.message:typeof error==='string'?error:'';
@@ -58,7 +67,9 @@ export function diagnosticCode(error:unknown,phase:DiagnosticPhase='operation'):
 function safeEvent(input:Partial<DiagnosticEvent>):DiagnosticEvent {
  const e:DiagnosticEvent={id:uuid(input.id)?input.id:crypto.randomUUID(),at:typeof input.at==='string'&&/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(input.at)?input.at:new Date().toISOString(),operationId:uuid(input.operationId)?input.operationId:crypto.randomUUID(),stage:stages.includes(input.stage!)?input.stage!:'agent',phase:phases.includes(input.phase!)?input.phase!:'operation',status:['complete','error','stopped'].includes(input.status!)?input.status!:'error',durationMs:Number.isSafeInteger(input.durationMs)&&input.durationMs!>=0?Math.min(input.durationMs!,86400000):0};
  if(uuid(input.taskId))e.taskId=input.taskId;
- if(typeof input.batch==='string'&&/^(?:b[1-9]\d*|p[1-9]\d*(?:-c[1-9]\d*)?|page-[1-9]\d*|file-[1-9]\d*|group-[1-9]\d*)(?:,(?:p[1-9]\d*-c[1-9]\d*)){0,9}$/.test(input.batch)&&input.batch.length<=150)e.batch=input.batch;
+ if(typeof input.batch==='string'&&/^(?:b[1-9]\d*(?:-p[1-9]\d*-s[1-9]\d*)?|p[1-9]\d*(?:-c[1-9]\d*)?|page-[1-9]\d*|file-[1-9]\d*|group-[1-9]\d*)(?:,(?:p[1-9]\d*-c[1-9]\d*)){0,9}$/.test(input.batch)&&input.batch.length<=150)e.batch=input.batch;
+ if(['max_output_tokens','length','content_filter','max_messages','steered','unknown'].includes(input.incompleteReason!))e.incompleteReason=input.incompleteReason;
+ if(Number.isInteger(input.outputTokenLimit)&&input.outputTokenLimit!>=256&&input.outputTokenLimit!<=32000)e.outputTokenLimit=input.outputTokenLimit;
  for(const k of ['themeIndex','actualCount','limit'] as const)if(Number.isSafeInteger(input[k])&&input[k]!>=0&&input[k]!<=1000000)e[k]=input[k];
  if(['missing','not-array','empty','invalid-count'].includes(input.fieldState!))e.fieldState=input.fieldState;
  if(['null','object','string','number','boolean','undefined'].includes(input.valueType!))e.valueType=input.valueType;

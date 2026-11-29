@@ -41,3 +41,6 @@ Obsidian1.15.1授权隔离库实际触发缺Key前置校验，设置一键导出
 
 
 2026-11-29结构诊断补强：plan_field=主题cards字段缺失/类型错误；plan_empty=数组为空；plan_budget=任务或材料批次卡数超预算。报告可附主题序号themeIndex、实际数量actualCount、上限limit、字段状态fieldState及值类型valueType，均为白名单数字/固定枚举，不包含主题标题或字段正文。旧记录不能补录这些信息。请求200后发生这些错误仍属于validation，不是连接失败；不自动重试。
+
+
+规划分页补强（2026-11-29）：batch示例b1-p1-s5表示材料批1/主题1/从第5张计划开始的段；不记录主题标题。document-plan阶段若有骨架，saved/total对应当前批次已保存清单数/骨架预计数，否则为已完成材料批次。outputTokenLimit是该次请求的配置上限，不是实际用量或账单。incompleteReason仅保留max_output_tokens、length、content_filter、max_messages、steered、unknown；任意原始原因字符串丢弃。truncated表示预算耗尽，filtered表示服务商过滤，incomplete表示其他/未知未完成原因；不一律建议增加额度。日志可标记请求失败和上层操作失败，同operationId不等于两次请求。303项工程回归通过；旧事件没有新字段，不推断补录。
