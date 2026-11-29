@@ -14,7 +14,7 @@ export class CardTaskModal extends Modal {
  private operation=new AbortController();private task:CardTask|null=null;private working=false;private closed=false;private error='';private preview:Validation|null=null;private cancelRequested=false;private disclosures=new Map<string,boolean>();
  private imported:MaterialRecord|null=null;private importedBase='';private provenance:MaterialProvenance|undefined;private importFrom='1';private importTo='1';
  private trialKey='';private trialNote='';private trialAdjustment:TrialAdjustment='custom';private sampleSelection=new Set<string>();private previewComponents:Component[]=[];private renderEpoch=0;
- private importPage=0;private optionsMaxCards=120;
+ private importPage=0;private optionsMaxCards=120;private revealExclusions=false;
  private startStage:'prepare'|'method'='prepare';private footer!:HTMLElement;private pasteMode=false;private allowMissing=false;
  private optionsTaskId='';private optionsDraft=defaultPreferences();private optionsFocus='';
  private form={maxCards:120,preferences:defaultPreferences(),title:'',text:'',originalPath:'',cardsRoot:'Cards/Generated',searchRoot:'',focus:''};
@@ -40,6 +40,7 @@ export class CardTaskModal extends Modal {
     else if(t.status==='complete'){next='文件已保存；点击“打开渐进阅读入口”。入口若被移动或删除，请先恢复文件。';cost='打开阅读不调用模型，也不会重新生成或写入卡片。';}
     else if(t.status==='writing'){next='先解决存储或文件冲突问题，再点击“确认继续写入并阅读”。已有文件会核对，一致则复用，不同内容拒绝覆盖；已写文件不会自动删除。';cost='继续写入只使用已冻结内容，不调用模型；可能存在已创建但尚未记入进度的文件，续写时会核对。';}
     else if(t.book&&t.book.planned.length!==t.book.chunks.length)next='点击“继续全局目录与批次规划”；已保存的目录线索、章节与批次计划保留，不重做已完成步骤。';
+    else if(pendingExclusions(t).length)next='点击底部“核对材料取舍”，查看原文和理由后明确确认；不同意可重新规划，不会自动略过。';
     else if(!t.plan.length)next='点击“生成结构建议”继续；已保存的原文快照保留。';
     else if(t.trial&&!t.trial.approval)next='继续试拆缺失的样卡，或调整拆法；已有完整样卡可确认后继续。';
     else if(t.trial?.relations==='pending'&&t.cards.length===t.trial.slots.length)next='点击“重试卡片关联建议”，只处理关联；也可明确跳过后核对保存，不重做正文。';
@@ -138,7 +139,7 @@ export class CardTaskModal extends Modal {
   if(t.book){const b=t.book;el.createEl('p',{text:'正文每次最多'+(taskPreferences(t).granularity==='chapter'?1:3)+'张卡，关联每次最多4张主卡；规划、生成与关联分别调用模型，卡数上限不是费用预算。',cls:'carddesk-chat-muted'});el.createEl('p',{text:'目录线索 '+b.digests.length+'/'+b.chunks.length+' 批 · 全局目录 '+b.outline.length+' 章 · 细化计划 '+b.planned.length+'/'+b.chunks.length+' 批 · 最多 '+b.maxCards+' 张卡片'});if(b.planning)el.createEl('p',{text:'当前批次 '+b.planning.chunkId+'：主题骨架已保存，卡片清单 '+b.planning.slots.length+'/'+b.planning.sections.reduce((n,s)=>n+s.count,0)+' 张；每段最多4张，继续时补齐未完成段。'});if(b.outline.length){const outline=el.createEl('details');outline.dataset.taskKey='document-outline';outline.createEl('summary',{text:'全局目录（'+b.outline.length+'章）'});for(const chapter of b.outline){outline.createEl('strong',{text:chapter.title});outline.createEl('p',{text:chapter.question+' · 材料批次：'+chapter.chunkIds.join('、')});}}
    if(b.planned.length!==b.chunks.length){el.createEl('p',{text:'继续时复用已保存的目录线索、全局目录和批次计划，只处理缺失步骤；这些规划请求也会产生模型用量。'});this.button(el,b.digests.length||b.outline.length?'继续全局目录与批次规划':'生成全局目录与卡片计划',()=>this.engine.plan(t,this.progress),true,'model');if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
   }
-  if(pendingExclusions(t).length){el.createEl('p',{text:'下一步：先核对上方材料取舍记录；确认前不会试拆、生成或写入。'});return;}
+  if(pendingExclusions(t).length){el.createEl('p',{text:'下一步：点击底部“核对材料取舍”，查看原文和理由后确认；确认前不会试拆、生成或写入。'});const review=this.footer.createEl('button',{text:'核对材料取舍（'+pendingExclusions(t).length+'项待确认）',cls:'mod-cta'});review.dataset.reviewAction='true';review.disabled=this.working;review.onclick=()=>{if(this.working||this.closed)return;this.revealExclusions=true;this.render();};return;}
   if(t.book&&t.book.planned.length===t.book.chunks.length&&!t.plan.length){el.createEl('p',{text:'所有片段均已列入取舍记录，没有纳入的知识内容；不会生成空卡片包。请调整拆法重新规划或选择其他材料。'});this.button(el,'调整拆法并重新规划（不调用模型）',()=>this.engine.configure(t,taskPreferences(t),t.focus));return;}
   if(!t.plan.length){el.createEl('p',{text:'先生成知识结构；这一步将原文和整理重点发送给当前 AI 服务。'});this.button(el,'生成结构建议',()=>this.engine.plan(t,this.progress),true,'model');if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
   const next=t.plan.find(p=>!t.generated.includes(p.id));
@@ -184,7 +185,7 @@ export class CardTaskModal extends Modal {
     if(!this.preview?.issues.some(i=>i.level==='error'))this.button(el,frozen?'确认继续写入并阅读':'确认保存并开始阅读',async()=>{await this.engine.publish(t);this.preview=null;await this.openTaskReading(t);},true,'write');
    }catch(e){el.createEl('p',{text:String(e),cls:'carddesk-task-error'});}
   }
-  }finally{const scroll=document.createElement('div');scroll.className='carddesk-task-scroll';while(el.firstChild)scroll.append(el.firstChild);el.append(scroll);if(this.footer.childElementCount)el.append(this.footer);for(const detail of Array.from(el.querySelectorAll<HTMLDetailsElement>('details[data-task-key]')))if(this.disclosures.has(detail.dataset.taskKey!))detail.open=this.disclosures.get(detail.dataset.taskKey!)!;scroll.scrollTop=scrollTop;}
+  }finally{const scroll=document.createElement('div');scroll.className='carddesk-task-scroll';while(el.firstChild)scroll.append(el.firstChild);el.append(scroll);if(this.footer.childElementCount)el.append(this.footer);for(const detail of Array.from(el.querySelectorAll<HTMLDetailsElement>('details[data-task-key]')))if(this.disclosures.has(detail.dataset.taskKey!))detail.open=this.disclosures.get(detail.dataset.taskKey!)!;scroll.scrollTop=scrollTop;if(this.revealExclusions){this.revealExclusions=false;const review=el.querySelector<HTMLDetailsElement>('[data-task-key="exclusion-review"]');if(review){review.open=true;this.disclosures.set('exclusion-review',true);review.scrollIntoView?.({block:'start'});review.querySelector<HTMLElement>('summary')?.focus({preventScroll:true});}}}
  }
  private renderCard(el:HTMLElement,t:CardTask,c:TaskCard,frozen:boolean){
   const row=el.createEl('details',{cls:'carddesk-task-card'});row.dataset.taskKey='card:'+c.id;row.createEl('summary',{text:c.id+' · '+c.title+(c.mode==='skip'?'（已排除）':c.mode==='reuse'?'（复用已有卡）':'')});
