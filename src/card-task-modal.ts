@@ -2,8 +2,9 @@ import {TaskPreferences,defaultPreferences,preferenceLabels,preferencesSummary,t
 import {MaterialImports} from './material-import';
 import {MaterialRecord,MaterialProvenance,supportedMaterial,MATERIAL_EXTENSIONS,validateMaterial} from './material-types';
 import {App, Component, MarkdownRenderer, Modal, Notice, TFile} from 'obsidian';
-import {CardTask, sourceUnits, buildTask, taskEntryPath, TaskCard, taskPreferences,validateTask} from './card-task-model';
-import {SampleTaskEngine as CardTaskEngine, newSampleTask as newTrialTask, TrialAdjustment} from './sample-task-engine';
+import {CardTask, sourceUnits, buildTask, taskEntryPath, TaskCard, taskPreferences,validateTask,taskSourceUnits,newDocumentTask} from './card-task-model';
+import {DocumentTaskEngine as CardTaskEngine} from './document-task-engine';
+import {newSampleTask as newTrialTask, TrialAdjustment} from './sample-task-engine';
 import {Choose} from './path-dialogs';
 import {Validation} from './protocol-validator';
 import {displayMarkdown} from './chat-markdown';
@@ -12,9 +13,10 @@ export class CardTaskModal extends Modal {
  private operation=new AbortController();private task:CardTask|null=null;private working=false;private closed=false;private error='';private preview:Validation|null=null;private cancelRequested=false;private disclosures=new Map<string,boolean>();
  private imported:MaterialRecord|null=null;private importedBase='';private provenance:MaterialProvenance|undefined;private importFrom='1';private importTo='1';
  private trialKey='';private trialNote='';private trialAdjustment:TrialAdjustment='custom';private sampleSelection=new Set<string>();private previewComponents:Component[]=[];private renderEpoch=0;
+ private importPage=0;private optionsMaxCards=120;
  private startStage:'prepare'|'method'='prepare';private footer!:HTMLElement;private pasteMode=false;private allowMissing=false;
  private optionsTaskId='';private optionsDraft=defaultPreferences();private optionsFocus='';
- private form={preferences:defaultPreferences(),title:'',text:'',originalPath:'',cardsRoot:'Cards/Generated',searchRoot:'',focus:''};
+ private form={maxCards:120,preferences:defaultPreferences(),title:'',text:'',originalPath:'',cardsRoot:'Cards/Generated',searchRoot:'',focus:''};
  constructor(app:App,private engine:CardTaskEngine,private openReading:(file:TFile)=>Promise<void>,private ended:()=>void,private initial?:TFile,private materials?:MaterialImports){super(app);}
  async onOpen(){this.closed=false;this.modalEl.addClass('carddesk-task-modal');this.render();if(this.initial)await this.run(()=>this.importFile(this.initial!));}
  private button(host:HTMLElement,text:string,work:()=>Promise<void>,primary=false,effect:'local'|'model'|'write'='local'){const b=(primary&&this.footer?this.footer:host).createEl('button',{text,cls:primary?'mod-cta':''});b.disabled=this.working;b.onclick=()=>{void this.run(work,effect);};return b;}
@@ -36,6 +38,7 @@ export class CardTaskModal extends Modal {
     if(t.preparingSource){saved='任务初始化记录已保存；原文快照尚未确认保存完成。';next='点击“继续保存材料”。保存完成后再生成结构。';cost='继续保存材料不调用模型；之后确认生成结构才发送新请求。';}
     else if(t.status==='complete'){next='文件已保存；点击“打开渐进阅读入口”。入口若被移动或删除，请先恢复文件。';cost='打开阅读不调用模型，也不会重新生成或写入卡片。';}
     else if(t.status==='writing'){next='先解决存储或文件冲突问题，再点击“确认继续写入并阅读”。已有文件会核对，一致则复用，不同内容拒绝覆盖；已写文件不会自动删除。';cost='继续写入只使用已冻结内容，不调用模型；可能存在已创建但尚未记入进度的文件，续写时会核对。';}
+    else if(t.book&&t.book.planned.length!==t.book.chunks.length)next='点击“继续全局目录与批次规划”；已保存的目录线索、章节与批次计划保留，不重做已完成步骤。';
     else if(!t.plan.length)next='点击“生成结构建议”继续；已保存的原文快照保留。';
     else if(t.trial&&!t.trial.approval)next='继续试拆缺失的样卡，或调整拆法；已有完整样卡可确认后继续。';
     else if(t.trial?.relations==='pending'&&t.cards.length===t.trial.slots.length)next='点击“重试卡片关联建议”，只处理关联；也可明确跳过后核对保存，不重做正文。';
@@ -65,16 +68,17 @@ export class CardTaskModal extends Modal {
   host.createEl('p',{text:({explain:'解释卡片可忠实转述；颗粒度影响分组和建议长度，结构建议出来后仍可调整卡数。',excerpt:'原文由程序按快照行号直接摘录，说明另列；PDF扫描文字仍需对照原件。每卡最多4000字符，不代表全文照搬。',outline:'每主题生成1张简短纲要卡，只列要点和关系；案例与论证只列提示，不展开完整解释。'})[p.mode],cls:'carddesk-chat-muted'});
  }
  private renderTaskPreferences(el:HTMLElement,t:CardTask,disabled:boolean){
-  if(this.optionsTaskId!==t.id){this.optionsTaskId=t.id;this.optionsDraft={...taskPreferences(t)};this.optionsFocus=t.focus;}
+  if(this.optionsTaskId!==t.id){this.optionsTaskId=t.id;this.optionsDraft={...taskPreferences(t)};this.optionsFocus=t.focus;this.optionsMaxCards=t.book?.maxCards??120;}
   const detail=el.createEl('details');detail.dataset.taskKey='preferences';detail.createEl('summary',{text:'整理方式：'+preferencesSummary(taskPreferences(t))});this.renderPreferences(detail,this.optionsDraft,disabled);
   this.field(detail,this.optionsDraft.scope==='focus'?'指定问题（必填）':'整理重点（可选）',this.optionsFocus,v=>this.optionsFocus=v,2,disabled);
-  if(!disabled)this.button(detail,t.plan.length?'应用设置并清除旧结构':'应用整理设置',async()=>{await this.engine.configure(t,this.optionsDraft,this.optionsFocus);this.optionsTaskId='';this.preview=null;});
+  if(t.book)this.field(detail,'卡片总量上限（1～300）',String(this.optionsMaxCards),v=>this.optionsMaxCards=Number(v),0,disabled);
+  if(!disabled)this.button(detail,t.plan.length?'应用设置并清除旧结构':'应用整理设置',async()=>{if(t.book)await this.engine.configureDocument(t,this.optionsDraft,this.optionsFocus,this.optionsMaxCards);else await this.engine.configure(t,this.optionsDraft,this.optionsFocus);this.optionsTaskId='';this.preview=null;});
   detail.createEl('p',{text:disabled?'已确认拆法或生成旧版卡片，整理设置锁定；需要其他模式请新建任务。':'修改后点击应用；旧结构会清除，不会自动调用模型。',cls:'carddesk-chat-muted'});
  }
  private progress=()=>{if(!this.closed)this.render();};
  private async saveEdits(task:CardTask){await this.engine.store.save(task);if(this.cancelRequested||this.closed)throw Error('已停止');}
  private edit(change:()=>void,invalidate=true){const task=this.task;if(!task||this.working||task.status!=='draft')return;change();if(invalidate){task.candidates=[];task.searchWarnings=[];for(const card of task.cards)if(card.mode==='reuse'){card.mode='create';delete card.reusePath;}}this.preview=null;task.error='';task.updatedAt=new Date().toISOString();}
- private setImported(r:MaterialRecord){this.imported=r;this.importFrom=String(r.from);this.importTo=String(r.to);this.form.text='';this.form.title=r.name.replace(/\.[^.]+$/,'');this.form.originalPath=r.originalPath;this.importedBase='';this.provenance=undefined;this.allowMissing=false;this.startStage='prepare';}
+ private setImported(r:MaterialRecord){this.importPage=0;this.imported=r;this.importFrom=String(r.from);this.importTo=String(r.to);this.form.text='';this.form.title=r.name.replace(/\.[^.]+$/,'');this.form.originalPath=r.originalPath;this.importedBase='';this.provenance=undefined;this.allowMissing=false;this.startStage='prepare';}
  private async importFile(file:TFile){
   if(['md','txt'].includes(file.extension.toLowerCase())){if(file.stat.size>90000)throw Error('正文最多30000字符，请拆分材料');const text=await this.app.vault.read(file);sourceUnits(text);this.imported=null;this.provenance=undefined;this.form.title=file.basename;this.form.text=text;this.form.originalPath=file.path;return;}
   if(!this.materials)throw Error('文件导入服务未就绪');if(file.stat.size>30000000)throw Error('单个文件最多30MB');this.setImported(await this.materials.start(file.name,await this.app.vault.readBinary(file),file.path,this.operation.signal));await this.extractImport();
@@ -83,7 +87,7 @@ export class CardTaskModal extends Modal {
  private adopt(){if(!this.imported||!this.materials)throw Error('未选择导入文件');const result=this.materials.flatten(this.imported,this.allowMissing);this.form.text=result.text;this.importedBase=result.text;this.provenance=result.provenance;this.form.originalPath=this.imported.originalPath;}
  private async extractImport(){
   if(!this.imported||!this.materials)throw Error('未选择材料');if(this.closed||this.cancelRequested)throw Error('已停止');
-  this.form.text='';this.provenance=undefined;await this.materials.extract(this.imported,Number(this.importFrom),Number(this.importTo));
+  this.form.text='';this.provenance=undefined;this.importPage=0;await this.materials.extract(this.imported,Number(this.importFrom),Number(this.importTo),this.progress);
   if(this.closed||this.cancelRequested)throw Error('已停止');this.allowMissing=false;if(this.imported.pages.length&&this.imported.pages.every(p=>p.method!=='empty'&&p.text.trim()))this.adopt();
  }
  private renderImport(el:HTMLElement){
@@ -91,14 +95,16 @@ export class CardTaskModal extends Modal {
   panel.createEl('h3',{text:r.name});panel.createEl('p',{text:'已提取 '+r.pages.length+' / '+(r.to-r.from+1)+' 页/条目 · 范围 '+r.from+'～'+r.to+'，共 '+r.pageCount+' 页/条目'});
   const range=panel.createEl('details');range.dataset.taskKey='import-range';range.createEl('summary',{text:'调整页码与查看导入说明'});
   this.field(range,'起始页/条目',this.importFrom,v=>this.importFrom=v);this.field(range,'结束页/条目',this.importTo,v=>this.importTo=v);
-  this.button(range,'应用范围并本地提取',()=>this.extractImport());for(const warning of r.warnings)range.createEl('p',{text:warning,cls:'carddesk-chat-muted'});
+  this.button(range,'应用范围并本地提取',()=>this.extractImport());if(r.extension==='pdf')this.button(range,'使用整份 PDF（自动分批）',async()=>{await this.materials!.documentRange(r);this.importFrom='1';this.importTo=String(r.pageCount);this.importPage=0;await this.extractImport();});for(const warning of r.warnings)range.createEl('p',{text:warning,cls:'carddesk-chat-muted'});
   const visual=['pdf','png','jpg','jpeg','webp'].includes(r.extension),selected=r.pages.filter(p=>p.selected).length;
-  for(const page of r.pages){const row=panel.createEl('details',{cls:'carddesk-import-page'});row.dataset.taskKey='import-page:'+page.index;
+  if(r.processing==='document')panel.createEl('p',{text:'整份 PDF：逐页保存提取进度，采用文字最多100万字符；后续自动分批规划与生成。'});
+  if(r.pages.length>20){panel.createEl('p',{text:'当前显示第'+(this.importPage+1)+'～'+Math.min(this.importPage+20,r.pages.length)+'条，共'+r.pages.length+'条；识别确认中的页数包含所有勾选页。'});if(this.importPage>0)this.button(panel,'上一组页面',async()=>{this.importPage=Math.max(0,this.importPage-20);});if(this.importPage+20<r.pages.length)this.button(panel,'下一组页面',async()=>{this.importPage+=20;});}
+  for(const page of r.pages.slice(this.importPage,this.importPage+20)){const row=panel.createEl('details',{cls:'carddesk-import-page'});row.dataset.taskKey='import-page:'+page.index;
    row.createEl('summary',{text:page.label+' · '+({text:'本地文字',vision:'模型识别，待核对',empty:'待识别或空白'})[page.method]});row.createEl('pre',{text:page.text||'尚无文字，可识别图片或明确略过。'});
    if(visual){const label=row.createEl('label'),check=label.createEl('input',{type:'checkbox'});check.checked=page.selected;check.disabled=this.working;label.appendText('识别此页图片');check.onchange=()=>{const value=check.checked;void this.run(()=>this.materials!.selectPage(r,page.index,value));};}
    for(const warning of page.warnings)row.createEl('p',{text:warning,cls:'carddesk-chat-muted'});
   }
-  if(visual&&selected){panel.createEl('p',{text:'将把勾选的 '+selected+' 页图片发送给设置中的 AI 服务；会产生模型用量。'});this.button(panel,'确认发送并识别 '+selected+' 页图片',async()=>{this.form.text='';this.provenance=undefined;await this.materials!.recognize(r);if(this.allowMissing||r.pages.every(p=>p.method!=='empty'&&p.text.trim()))this.adopt();},false,'model');}
+  if(visual&&selected){panel.createEl('p',{text:'将把勾选的 '+selected+' 页图片发送给设置中的 AI 服务；会产生模型用量。'});this.button(panel,'确认发送并识别 '+selected+' 页图片',async()=>{this.form.text='';this.provenance=undefined;await this.materials!.recognize(r,this.progress);if(this.allowMissing||r.pages.every(p=>p.method!=='empty'&&p.text.trim()))this.adopt();},false,'model');}
   if(r.pages.some(p=>!p.text.trim())){const label=panel.createEl('label'),check=label.createEl('input',{type:'checkbox'});check.checked=this.allowMissing;check.disabled=this.working;label.appendText('只使用已有文字，略过未识别或空白页');check.onchange=()=>{const value=check.checked;void this.run(async()=>{this.allowMissing=value;this.form.text='';this.provenance=undefined;if(value)this.adopt();});};}
   if(r.pages.length!==r.to-r.from+1)this.button(panel,'继续本地提取',()=>this.extractImport());
   panel.createEl('small',{text:'识别内容需要核对。后续拆卡只发送采用的文字；原文件副本保留在库内。'});
@@ -108,7 +114,7 @@ export class CardTaskModal extends Modal {
   if(this.closed||this.cancelRequested)return;const file=this.app.vault.getAbstractFileByPath(taskEntryPath(t));if(!(file instanceof TFile))throw Error('入口文件已移动或删除');await this.openReading(file);if(!this.closed)this.close();
  }
  private async create(){
-  if(this.provenance&&this.imported&&this.materials)await this.materials.asset(this.imported);const f=this.form,task=newTrialTask(f.title,f.text,f.originalPath,f.cardsRoot,f.searchRoot,f.focus,f.preferences);if(this.provenance)task.source.import=f.text===this.importedBase?this.provenance:{...this.provenance,locators:[],edited:true};if(this.engine.store.list().length>=100)throw Error('任务已达100个，请先在文件中整理旧任务');
+  if(this.provenance&&this.imported&&this.materials)await this.materials.asset(this.imported);const f=this.form,task=this.imported?.processing==='document'?newDocumentTask(f.title,f.text,f.originalPath,f.cardsRoot,f.searchRoot,f.focus,f.preferences,f.maxCards):newTrialTask(f.title,f.text,f.originalPath,f.cardsRoot,f.searchRoot,f.focus,f.preferences);if(this.provenance)task.source.import=f.text===this.importedBase?this.provenance:{...this.provenance,locators:[],edited:true};if(this.engine.store.list().length>=100)throw Error('任务已达100个，请先在文件中整理旧任务');
   task.preparingSource=true;this.task=task;this.preview=null;await this.engine.store.prepareSource(task,()=>this.closed||this.cancelRequested);
  }
  private render(){
@@ -124,10 +130,13 @@ export class CardTaskModal extends Modal {
   el.createEl('h3',{text:t.title});el.createEl('p',{text:'已保存 '+t.cards.length+' 张卡片'+(frozen?' · 已写入 '+t.written.length+' / '+t.artifacts.length+' 个文件':''),cls:'carddesk-chat-muted'});const advanced=el.createEl('details');advanced.dataset.taskKey='task-advanced';advanced.createEl('summary',{text:'整理设置、来源与调用详情'});advanced.createEl('p',{text:'已完成 '+t.generated.length+' / '+t.plan.length+' 批'});
   if(t.ai){const history=advanced.createEl('details');history.createEl('summary',{text:'AI 调用记录 · '+t.ai.history.length+' 次'});for(const r of t.ai.history.slice(-10))history.createEl('p',{text:r.at+' · '+r.provider.model+' · '+({pending:'未确认完成，需手动核对/重试',complete:'请求完成',error:'请求失败或停止'})[r.status]});}
   this.renderTaskPreferences(advanced,t,frozen||(t.trial?!!t.trial.approval:!!t.generated.length)||!!t.preparingSource);
-  const source=advanced.createEl('details');source.dataset.taskKey='source';source.createEl('summary',{text:'原文快照与处理范围'});source.createEl('p',{text:t.source.path+(t.source.originalPath?'（导入自 '+t.source.originalPath+'）':'（粘贴材料）')});source.createEl('p',{text:'快照创建后不改原文件；模型会接收所处理批次的原文。已有卡片目录：'+(t.searchRoot||'未指定，不扫描全库')});source.createEl('pre',{text:t.source.text});
+  const source=advanced.createEl('details');source.dataset.taskKey='source';source.createEl('summary',{text:'原文快照与处理范围'});source.createEl('p',{text:t.source.path+(t.source.originalPath?'（导入自 '+t.source.originalPath+'）':'（粘贴材料）')});source.createEl('p',{text:'快照创建后不改原文件；模型会接收所处理批次的原文。已有卡片目录：'+(t.searchRoot||'未指定，不扫描全库')});source.createEl('pre',{text:t.source.text.slice(0,12000)});if(t.source.text.length>12000)source.createEl('p',{text:'此处仅预览前12000字符，完整原文保存在上方快照路径；模型按完整批次处理，不截断来源。'});
   if(this.materials&&t.source.import){const path='Carddesk/imports/'+t.source.import.id+'.json';source.createEl('p',{text:'需要补充识别或调整原文件范围时，可返回材料准备；旧任务的快照和卡片保持，之后需另建任务并重新确认发送。',cls:'carddesk-chat-muted'});this.button(source,'继续提取或识别原文件（另建任务）',async()=>{await this.engine.store.save(t);await this.resumeEntry({id:path,kind:'import'});});}
   if(t.preparingSource){el.createEl('p',{text:'原文快照尚未完成保存，任务已保留；继续保存后再生成结构。'});this.button(el,'继续保存材料',()=>this.engine.store.prepareSource(t,()=>this.closed||this.cancelRequested),true);return;}
-  if(!t.plan.length){el.createEl('p',{text:'先生成知识结构；这一步将原文和整理重点发送给当前 AI 服务。'});this.button(el,'生成结构建议',()=>this.engine.plan(t),true,'model');if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
+  if(t.book){const b=t.book;el.createEl('p',{text:'正文每次最多'+(taskPreferences(t).granularity==='chapter'?1:3)+'张卡，关联每次最多4张主卡；规划、生成与关联分别调用模型，卡数上限不是费用预算。',cls:'carddesk-chat-muted'});el.createEl('p',{text:'目录线索 '+b.digests.length+'/'+b.chunks.length+' 批 · 全局目录 '+b.outline.length+' 章 · 细化计划 '+b.planned.length+'/'+b.chunks.length+' 批 · 最多 '+b.maxCards+' 张卡片'});if(b.outline.length){const outline=el.createEl('details');outline.dataset.taskKey='document-outline';outline.createEl('summary',{text:'全局目录（'+b.outline.length+'章）'});for(const chapter of b.outline){outline.createEl('strong',{text:chapter.title});outline.createEl('p',{text:chapter.question+' · 材料批次：'+chapter.chunkIds.join('、')});}}
+   if(b.planned.length!==b.chunks.length){el.createEl('p',{text:'继续时复用已保存的目录线索、全局目录和批次计划，只处理缺失步骤；这些规划请求也会产生模型用量。'});this.button(el,b.digests.length||b.outline.length?'继续全局目录与批次规划':'生成全局目录与卡片计划',()=>this.engine.plan(t,this.progress),true,'model');if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
+  }
+  if(!t.plan.length){el.createEl('p',{text:'先生成知识结构；这一步将原文和整理重点发送给当前 AI 服务。'});this.button(el,'生成结构建议',()=>this.engine.plan(t,this.progress),true,'model');if(t.trial?.previous)this.button(el,'恢复上一轮拆法与样卡（不调用模型）',async()=>{await this.engine.restorePrevious(t);this.optionsTaskId='';});return;}
   const next=t.plan.find(p=>!t.generated.includes(p.id));
   if(t.trial){if(this.renderTrial(el,t))return;}else {
   const structure=el.createEl('details');structure.dataset.taskKey='structure';structure.open=!t.generated.length;structure.createEl('summary',{text:'1. 确认知识结构'});
@@ -138,8 +147,8 @@ export class CardTaskModal extends Modal {
    const count=this.field(row,'卡片数量 '+section.id,String(section.count),v=>this.edit(()=>section.count=Number(v)),0,disabled||taskPreferences(t).mode==='outline');
    for(const input of [title,question,ids,count])input.onchange=()=>{void this.run(()=>this.engine.store.save(t));};
   }
-  if(!t.generated.length){const units=structure.createEl('details');units.dataset.taskKey='units';units.createEl('summary',{text:'核对片段编号（纳入与略过需覆盖原文，不能重复分配）'});for(const u of sourceUnits(t.source.text)){units.createEl('h4',{text:'片段 '+u.id+' · 第'+u.startLine+'～'+u.endLine+'行'});units.createEl('pre',{text:u.text});}}
-  if(t.excludedUnits?.length){const omitted=el.createEl('details');omitted.dataset.taskKey='excluded';omitted.createEl('summary',{text:'未纳入的原文片段（'+t.excludedUnits.length+'段，请核对）'});for(const excluded of t.excludedUnits){const u=sourceUnits(t.source.text).find(u=>u.id===excluded.unitId)!;omitted.createEl('p',{text:'片段'+u.id+'：'+excluded.reason});omitted.createEl('pre',{text:u.text});}omitted.createEl('p',{text:'范围不合适时，调整指定问题或切回全文，再重新生成结构。'});}
+  if(!t.generated.length){const units=structure.createEl('details');units.dataset.taskKey='units';units.createEl('summary',{text:'核对片段编号（纳入与略过需覆盖原文，不能重复分配）'});for(const u of taskSourceUnits(t)){units.createEl('h4',{text:'片段 '+u.id+' · 第'+u.startLine+'～'+u.endLine+'行'});units.createEl('pre',{text:u.text});}}
+  if(t.excludedUnits?.length){const omitted=el.createEl('details');omitted.dataset.taskKey='excluded';omitted.createEl('summary',{text:'未纳入的原文片段（'+t.excludedUnits.length+'段，请核对）'});for(const excluded of t.excludedUnits){const u=taskSourceUnits(t).find(u=>u.id===excluded.unitId)!;omitted.createEl('p',{text:'片段'+u.id+'：'+excluded.reason});omitted.createEl('pre',{text:u.text});}omitted.createEl('p',{text:'范围不合适时，调整指定问题或切回全文，再重新生成结构。'});}
   el.createEl('h3',{text:'2. 分批生成与编辑'});
   if(next&&!frozen)this.button(el,'确认结构并生成下一批：'+next.title+'（'+next.count+'张）',async()=>{await this.saveEdits(t);await this.engine.generate(t);this.preview=null;},true,'model');
   if(t.generated.length&&!next)el.createEl('p',{text:'全部批次已生成。可编辑或排除卡片，再检查关联。'});
@@ -179,14 +188,14 @@ export class CardTaskModal extends Modal {
   if(c.mode==='reuse')row.createEl('p',{text:'复用：'+c.reusePath+'。取消再勾选“保留”可恢复新建。'});
   if(c.quotes?.length){row.createEl('p',{text:'原文摘录（只读，来自本任务快照）'});for(const range of c.quotes){row.createEl('small',{text:'快照第'+range.startLine+'～'+range.endLine+'行'});row.createEl('pre',{text:quoteText(t.source.text,range)});}}
   const title=this.field(row,'卡片标题 '+c.id,c.title,v=>this.edit(()=>c.title=v),0,frozen),body=this.field(row,(taskPreferences(t).mode==='excerpt'?'摘录说明（可空） ':'卡片正文 ')+c.id,c.body,v=>this.edit(()=>c.body=v),8,frozen);
-  for(const input of [title,body])input.onchange=()=>{void this.run(()=>this.engine.store.save(t));};row.createEl('small',{text:'来源：'+c.unitIds.map(id=>{const u=sourceUnits(t.source.text).find(u=>u.id===id)!;return '片段'+id+' 第'+u.startLine+'～'+u.endLine+'行';}).join('；')});
+  for(const input of [title,body])input.onchange=()=>{void this.run(()=>this.engine.store.save(t));};row.createEl('small',{text:'来源：'+c.unitIds.map(id=>{const u=taskSourceUnits(t).find(u=>u.id===id)!;return '片段'+id+' 第'+u.startLine+'～'+u.endLine+'行';}).join('；')});
   for(const link of c.links){const label=row.createEl('label'),check=label.createEl('input',{type:'checkbox'});check.checked=link.approved;check.disabled=this.working||frozen;label.appendText(link.text+' → '+(t.cards.find(other=>other.id===link.targetId)?.title??link.targetId)+'（'+link.reason+'）');check.onchange=()=>{link.approved=check.checked;this.preview=null;void this.run(()=>this.engine.store.save(t));};}
  }
  private samplePreview(host:HTMLElement,t:CardTask,c:TaskCard,editable:boolean){
   const detail=host.createEl('details',{cls:'carddesk-sample-card'});detail.dataset.taskKey='sample:'+c.id;detail.open=!t.trial?.approval;detail.createEl('summary',{text:c.title+' · '+c.id});
   const preview=detail.createDiv({cls:'markdown-rendered carddesk-sample-body'});const component=new Component();component.load();this.previewComponents.push(component);const epoch=this.renderEpoch;
   void MarkdownRenderer.render(this.app,displayMarkdown(taskCardBody(t.source.text,c)),preview,t.source.path,component).catch(()=>{if(!this.closed&&epoch===this.renderEpoch)preview.setText(taskCardBody(t.source.text,c));});
-  const source=detail.createEl('details');source.createEl('summary',{text:'来源与核对'});for(const unit of sourceUnits(t.source.text).filter(u=>c.unitIds.includes(u.id))){source.createEl('small',{text:'快照第'+unit.startLine+'～'+unit.endLine+'行'});source.createEl('pre',{text:unit.text});}
+  const source=detail.createEl('details');source.createEl('summary',{text:'来源与核对'});for(const unit of taskSourceUnits(t).filter(u=>c.unitIds.includes(u.id))){source.createEl('small',{text:'快照第'+unit.startLine+'～'+unit.endLine+'行'});source.createEl('pre',{text:unit.text});}
   if(editable){const edits=detail.createEl('details');edits.dataset.taskKey='sample-edit:'+c.id;edits.createEl('summary',{text:'编辑这张样卡（只修改本卡）'});
    const title=this.field(edits,'样卡标题 '+c.id,c.title,v=>this.edit(()=>c.title=v)),body=this.field(edits,taskPreferences(t).mode==='excerpt'?'样卡摘录说明（可空） '+c.id:'样卡正文 '+c.id,c.body,v=>this.edit(()=>c.body=v),8);
    if(c.quotes?.length)edits.createEl('p',{text:'引文由快照直接提取，编辑框只修改说明；调整引文范围请重新试拆。'});
@@ -197,7 +206,7 @@ export class CardTaskModal extends Modal {
   const f=t.trial!,locked=!!f.approval||t.status!=='draft',key=t.id+':'+f.revision;
   if(this.trialKey!==key){this.trialKey=key;this.trialNote=f.feedback;this.trialAdjustment='custom';this.sampleSelection=new Set(f.sampleIds);}
   el.createEl('p',{text:'预计 '+t.plan.length+' 个主题、'+f.slots.length+' 张卡片；已保存 '+t.cards.length+' 张'+(f.approval?' · 拆法已确认':''),cls:'carddesk-trial-summary'});
-  if(t.excludedUnits?.length){const omitted=el.createEl('details');omitted.dataset.taskKey='trial-excluded';omitted.createEl('summary',{text:'未纳入的原文片段（'+t.excludedUnits.length+'段，请核对）'});for(const x of t.excludedUnits){omitted.createEl('p',{text:'片段'+x.unitId+'：'+x.reason});omitted.createEl('pre',{text:sourceUnits(t.source.text).find(u=>u.id===x.unitId)!.text});}}
+  if(t.excludedUnits?.length){const omitted=el.createEl('details');omitted.dataset.taskKey='trial-excluded';omitted.createEl('summary',{text:'未纳入的原文片段（'+t.excludedUnits.length+'段，请核对）'});for(const x of t.excludedUnits){omitted.createEl('p',{text:'片段'+x.unitId+'：'+x.reason});omitted.createEl('pre',{text:taskSourceUnits(t).find(u=>u.id===x.unitId)!.text});}}
   el.createEl('p',{text:'表达方式：'+(f.style==='concise'?'精简解释与说明，保留前提及边界':'标准解释与说明'),cls:'carddesk-chat-muted'});
   const structure=el.createEl('details');structure.dataset.taskKey='trial-structure';structure.open=!t.cards.length;structure.createEl('summary',{text:locked?'查看卡片结构':'预计结构与试拆对象（选择1～2张）'});
   for(const section of t.plan){const row=structure.createDiv({cls:'carddesk-task-section'});row.createEl('h4',{text:section.title+' · '+section.count+'张'});row.createEl('p',{text:section.question});
@@ -266,20 +275,21 @@ export class CardTaskModal extends Modal {
  private readyMaterial(){
   if(!this.form.text.trim())throw Error('请先选择材料或粘贴文字；扫描页与图片需确认识别');
   if(this.imported){if(this.imported.pages.length!==this.imported.to-this.imported.from+1)throw Error('本地提取未完成，请继续提取');if(!this.allowMissing&&this.imported.pages.some(p=>!p.text.trim()))throw Error('存在未识别或空白页，请先识别，或明确勾选略过这些页');}
-  sourceUnits(this.form.text);if(!this.form.title.trim())this.form.title=this.form.text.split('\n').find(line=>line.trim())!.replace(/^#+\s*/, '').slice(0,80);this.startStage='method';this.top();
+  sourceUnits(this.form.text,this.imported?.processing==='document');if(!this.form.title.trim())this.form.title=this.form.text.split('\n').find(line=>line.trim())!.replace(/^#+\s*/, '').slice(0,80);this.startStage='method';this.top();
  }
  private renderStart(el:HTMLElement){
   if(this.startStage==='method'){
    el.createEl('h3',{text:this.form.title||'粘贴的材料'});el.createEl('p',{text:'选择整理目标'});
    const presets=el.createDiv({cls:'carddesk-task-presets'});
    for(const [mode,title,note] of [['explain','理解内容','解释概念，保留必要例子和论证'],['excerpt','保留原文','直接摘录原文，减少改写'],['outline','只看大纲','先建立结构与阅读入口']] as const){const b=this.button(presets,title,async()=>{this.form.preferences.mode=mode;});b.setAttribute('aria-pressed',String(this.form.preferences.mode===mode));b.createEl('small',{text:note});}
+   if(this.imported?.processing==='document')this.field(el,'卡片总量上限（1～300）',String(this.form.maxCards),v=>this.form.maxCards=Number(v));
    this.select(el,'拆分颗粒度',this.form.preferences.granularity,{chapter:'粗略',topic:'适中',concept:'细致'},v=>this.form.preferences.granularity=v as TaskPreferences['granularity']);
    this.field(el,this.form.preferences.scope==='focus'?'指定问题（必填）':'整理重点（可选）',this.form.focus,v=>this.form.focus=v,2);
    const custom=el.createEl('details');custom.dataset.taskKey='new-preferences';custom.createEl('summary',{text:'自定义拆法与保存位置'});this.renderPreferences(custom,this.form.preferences);
    this.field(custom,'新卡根目录',this.form.cardsRoot,v=>this.form.cardsRoot=v);this.field(custom,'已有卡片目录（可选，关键词搜索范围）',this.form.searchRoot,v=>this.form.searchRoot=v);
-   el.createEl('p',{text:'下一步将材料文字与整理要求发送给设置中的 AI 服务，会产生模型用量。先保存原文快照和任务；生成卡片后仍需预览并确认写入。',cls:'carddesk-chat-muted'});
+   el.createEl('p',{text:this.imported?.processing==='document'?'确认后将按批次发送整份材料文字，先提炼目录线索、规划全局目录，再细化与生成卡片；每个模型请求会产生用量，可停止恢复。扫描识别需另行确认，最终文件仍需预览和确认保存。':'下一步将材料文字与整理要求发送给设置中的 AI 服务，会产生模型用量。先保存原文快照和任务；生成卡片后仍需预览并确认写入。',cls:'carddesk-chat-muted'});
    this.button(this.footer,'上一步',async()=>{this.startStage='prepare';this.top();});
-   this.button(el,'确认发送并生成结构',async()=>{await this.create();if(this.closed||this.cancelRequested)throw Error('已停止');await this.engine.plan(this.task!);},true,'model');return;
+   this.button(el,'确认发送并生成结构',async()=>{await this.create();if(this.closed||this.cancelRequested)throw Error('已停止');await this.engine.plan(this.task!,this.progress);},true,'model');return;
   }
   const actions=el.createDiv({cls:'carddesk-task-actions'});
   if(this.materials){const label=actions.createEl('label',{cls:'carddesk-task-file'});label.appendText('导入文件');const chooser=label.createEl('input',{type:'file'});chooser.accept=MATERIAL_EXTENSIONS.map(e=>'.'+e).join(',');chooser.setAttribute('aria-label','导入文件');chooser.disabled=this.working;chooser.onchange=()=>{const file=chooser.files?.[0];if(file)void this.run(()=>this.importExternal(file));};}
@@ -291,7 +301,7 @@ export class CardTaskModal extends Modal {
    this.button(material,'移除材料',async()=>{this.imported=null;this.provenance=undefined;this.form.text='';this.form.title='';this.form.originalPath='';this.pasteMode=false;});
    this.field(el,'任务标题',this.form.title,v=>this.form.title=v);
    const preview=el.createEl('details');preview.dataset.taskKey='material-text';preview.open=this.pasteMode;preview.createEl('summary',{text:this.pasteMode?'输入材料文字':'查看与校对文字（'+this.form.text.length+'字符）'});
-   this.field(preview,'材料文字（最多30000字符）',this.form.text,v=>{this.form.text=v;},8);
+   this.field(preview,this.imported?.processing==='document'?'材料文字（最多1000000字符）':'材料文字（最多30000字符）',this.form.text,v=>{this.form.text=v;},8);
    this.button(el,'下一步：确认拆法',async()=>{this.readyMaterial();},true);
   }
   this.renderRecent(el);

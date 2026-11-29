@@ -5,7 +5,7 @@ globalThis.entryHost={TFile,MarkdownView};`;
 const stubs=`export const CHAT_VIEW_TYPE='chat',VIEW_TYPE='read';export class ReadingView{snapshot(){return globalThis.entrySnapshot??null;}};export class ChatView{constructor(){}async setContext(...args){globalThis.entryContexts.push(args);}};export class CodexAgent{};export class ProviderAgent{};export class AgentSecrets{};
 export const defaultAgentState=()=>({settings:{codexPath:'',model:'',cards:'Cards/Chat'},sessions:[],activeId:null});export const validateAgentState=a=>a;
 export class ChatSettingsTab{constructor(app,p,get,save,tools){this.tools=tools;}};
-export class SampleTaskEngine{stopAll(){}};export class CardTaskStore{};export class CardTaskEngine{constructor(){}stopAll(){}};export class MaterialImports{stopAll(){}};
+export class DocumentTaskEngine{stopAll(){}};export class SampleTaskEngine{stopAll(){}};export class CardTaskStore{};export class CardTaskEngine{constructor(){}stopAll(){}};export class MaterialImports{stopAll(){}};
 export const supportedMaterial=ext=>['md','pdf','png'].includes(ext);
 export class VaultInstallerModal{open(){}};export class CardTaskModal{constructor(app,engine,open,end,file){this.file=file;this.read=open;globalThis.entryTasks.push(this);}open(){}};
 export class ReadingRecordsModal{constructor(app,store,current){this.current=current;globalThis.entryRecords.push(this);}open(){}};
