@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';import * as http from 'node:http';
-const out=await build({banner:{js:"import {createRequire} from 'node:module';const require=createRequire(process.cwd()+'/package.json');"},stdin:{contents:"export * from './src/agent-provider';export * from './src/api-agent';export * from './src/api-transport';export * from './src/agent-secrets';export * from './src/chat-model';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
+const out=await build({banner:{js:"import {createRequire} from 'node:module';const require=createRequire(process.cwd()+'/package.json');"},stdin:{contents:"export * from './src/diagnostics';export * from './src/agent-provider';export * from './src/api-agent';export * from './src/api-transport';export * from './src/agent-secrets';export * from './src/chat-model';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'});
 const m=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].text).toString('base64'));
 const settings=(kind='compatible')=>({connection:kind,codexPath:'',model:'chat-model',cards:'Cards/Chat',api:{...m.defaultApiSettings(),baseUrl:'https://provider.example/v1',keyRef:'test-key',images:true,visionModel:'vision-model'}});
 const event=v=>'data: '+JSON.stringify(v)+'\r\n\r\n';const response=(text='完整回答')=>({status:200,contentType:'application/json',text:JSON.stringify({choices:[{message:{content:text},finish_reason:'stop'}],usage:{prompt_tokens:5,completion_tokens:3}})});
@@ -55,4 +55,9 @@ test('real HTTP redirects never forward credentials; cancellation and deadlines 
 test('official stream mismatch is rejected and returned model IDs are recorded when available',async()=>{
  const wire=event({type:'response.output_text.delta',delta:'partial'})+event({type:'response.completed',response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'different'}]}]}});await assert.rejects(run(new m.ApiAgent(secrets,transport(r=>{r.onChunk(wire);return {status:200,contentType:'text/event-stream',text:wire};})),settings('openai')),/不一致/);
  let metadata;const o=response();o.text=JSON.stringify({...JSON.parse(o.text),model:'resolved-model'});await run(new m.ApiAgent(secrets,transport(()=>o)),settings(),{onMetadata:v=>metadata=v});assert.equal(metadata.model,'resolved-model');
+});
+
+
+test('ProviderAgent diagnostic request preserves safe HTTP status and excludes credentials and response content',async()=>{
+ let saved=null;const log=new m.Diagnostics({read:async()=>saved,write:async text=>saved=text});await log.load();const agent=new m.ProviderAgent(secrets,undefined,async input=>{input.onResponse?.(429);return {status:429,contentType:'application/json',text:'PRIVATE-CONTENT test-secret-do-not-log'};},log);await assert.rejects(run(agent,settings(),{diagnostic:{stage:'document-plan',batch:'b2'}}),/受限/);const e=(await log.report()).events[0];assert.equal(e.stage,'document-plan');assert.equal(e.batch,'b2');assert.equal(e.httpStatus,429);assert.equal(e.code,'rate_limit');assert.equal(e.phase,'request');assert.ok(!saved.includes('PRIVATE-CONTENT'));assert.ok(!saved.includes('test-secret-do-not-log'));assert.ok(!saved.includes('provider.example'));assert.ok(!saved.includes('本地原创材料'));
 });

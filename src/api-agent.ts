@@ -1,3 +1,4 @@
+import type {Diagnostics} from './diagnostics';
 import {AgentAdapter,AgentMetadata,AgentRequest,AgentUsage,ApiSettings,ProviderSettings,apiBase,defaultApiSettings,providerIdentity,providerKind,validateImages,validateProvider} from './agent-provider';
 import {AgentSecrets} from './agent-secrets';
 import {ApiTransport,apiTransport} from './api-transport';
@@ -25,8 +26,8 @@ export class ApiAgent implements AgentAdapter {
    else{if(v.usage)meta=usage(v.usage);const c=v.choices?.[0];if(!c)return;if(c.index!==undefined&&c.index!==0)throw Error('API 返回了不支持的多个候选');if(c.delta?.tool_calls||c.delta?.function_call||c.delta?.refusal)throw Error('模型返回工具调用或拒绝，未采用为回答');if(c.delta?.content!==undefined&&c.delta.content!==null){if(typeof c.delta.content!=='string')throw Error('兼容接口文本格式无效');append(c.delta.content);}if(c.finish_reason){reason=c.finish_reason;if(reason!=='stop')throw Error(reason==='length'?'API 输出被截断；请提高输出长度或减少本批卡片':'API 未正常完成回答，未采用为完整结果');}}
   };
   const chunk=(part:string)=>{buffer+=part;if(buffer.length>8000000)throw Error('API 事件过大');let m:RegExpExecArray|null;while((m=/\r?\n\r?\n/.exec(buffer))){const block=buffer.slice(0,m.index);buffer=buffer.slice(m.index+m[0].length);consume(block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).replace(/^ /,'')).join('\n'));}};
-  const output=await this.transport({url:apiBase(s)+(official?'/responses':'/chat/completions'),key,body,signal:r.signal,timeoutMs:api.timeoutMs,proxy:api,onChunk:chunk});
-  if(r.signal.aborted)throw Error('已停止');if(output.status<200||output.status>=300)throw apiError(output.status,output.text);
+  const output=await this.transport({url:apiBase(s)+(official?'/responses':'/chat/completions'),key,body,signal:r.signal,timeoutMs:api.timeoutMs,proxy:api,onResponse:r.onTransport,onChunk:chunk});
+  r.onTransport?.(output.status);if(r.signal.aborted)throw Error('已停止');if(output.status<200||output.status>=300)throw apiError(output.status,output.text);
   if(output.contentType.includes('text/event-stream')){if(buffer.trim())chunk('\n\n');if(!done)throw Error('API 流式连接提前结束，未采用为完整结果；请手动重试');}
   else{const v=json(output.text);if(typeof v.model==='string'&&v.model.length<=200&&!/[\x00-\x1f]/.test(v.model))reportedModel=v.model;if(v.error)throw apiError(400,output.text);if(official){if(v.status!=='completed')throw Error('API 输出未完成或被截断');append(responseText(v));}else{const c=v.choices?.[0];if(c?.finish_reason!=='stop'||c.message?.tool_calls||c.message?.function_call||c.message?.refusal)throw Error('API 回复被截断、拒绝或包含工具调用');if(typeof c.message.content!=='string')throw Error('API 缺少文本回答');append(c.message.content);}meta=usage(v.usage);}
   if(!text.trim())throw Error('API 未返回文本回答');r.onMetadata?.({...identity,...(reportedModel?{model:reportedModel}:{}),...(meta?{usage:meta}:{})});return text;
@@ -34,7 +35,8 @@ export class ApiAgent implements AgentAdapter {
  async models(settings:ProviderSettings,signal:AbortSignal):Promise<string[]>{const s=JSON.parse(JSON.stringify(settings)) as ProviderSettings;validateProvider(s);const key=this.secrets.read(s.api?.keyRef??'');if(!key)throw Error('请先输入 API Key');const o=await this.transport({url:apiBase(s)+'/models',key,signal,timeoutMs:Math.min(s.api?.timeoutMs??30000,30000),proxy:s.api});if(o.status<200||o.status>=300)throw apiError(o.status,o.text);const v=json(o.text);if(!Array.isArray(v.data)||v.data.length>2000)throw Error('接口未提供有效模型列表，请手动填写模型名称');const ids=[...new Set<string>(v.data.filter((m:any)=>typeof m.id==='string'&&m.id.length<=200).map((m:any)=>m.id))];if(!ids.length)throw Error('模型列表为空，请手动填写模型名称');return ids.sort();}
 }
 export class ProviderAgent implements AgentAdapter {
- private api:ApiAgent;constructor(secrets:AgentSecrets,private codex:AgentAdapter=new CodexAgent(),transport?:ApiTransport){this.api=new ApiAgent(secrets,transport);}
- run(r:AgentRequest):Promise<string>{const s=r.settings??{connection:'codex',codexPath:r.executable??'',model:r.model??''};if(providerKind(s)==='codex'){validateProvider(s,true);return this.codex.run({...r,executable:s.codexPath,model:s.model}).then(text=>{r.onMetadata?.(providerIdentity(s));return text;});}return this.api.run({...r,settings:s});}
- models(s:ProviderSettings,signal:AbortSignal){return this.api.models(s,signal);}
+ private api:ApiAgent;constructor(secrets:AgentSecrets,private codex:AgentAdapter=new CodexAgent(),transport?:ApiTransport,private diagnostic?:Diagnostics){this.api=new ApiAgent(secrets,transport);}
+ run(r:AgentRequest):Promise<string>{if(this.diagnostic){const info:{provider?:'openai'|'compatible'|'codex';httpStatus?:number}={provider:providerKind(r.settings??{codexPath:'',model:''})};return this.diagnostic.run({...r.diagnostic,stage:r.diagnostic?.stage??'agent',phase:'request'},()=>this.execute({...r,onTransport:status=>{info.httpStatus=status;r.onTransport?.(status);}}),info);}return this.execute(r);}
+ private execute(r:AgentRequest):Promise<string>{const s=r.settings??{connection:'codex',codexPath:r.executable??'',model:r.model??''};if(providerKind(s)==='codex'){validateProvider(s,true);return this.codex.run({...r,executable:s.codexPath,model:s.model}).then(text=>{r.onMetadata?.(providerIdentity(s));return text;});}return this.api.run({...r,settings:s});}
+ models(s:ProviderSettings,signal:AbortSignal){const work=()=>this.api.models(s,signal);return this.diagnostic?.run({stage:'models',phase:'request'},work,{provider:providerKind(s)})??work();}
 }

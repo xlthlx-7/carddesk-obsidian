@@ -1,3 +1,4 @@
+import {diagnostics} from './diagnostics';
 import {App, Plugin, PluginSettingTab, Setting} from 'obsidian';
 import {ChatSettings} from './chat-model';
 import {safePath} from './protocol-validator';
@@ -5,7 +6,7 @@ import {AgentSecrets} from './agent-secrets';
 import {ProviderAgent} from './api-agent';
 import {apiBase,configuredRequest,defaultApiSettings,providerKind,validateProvider,ProviderKind} from './agent-provider';
 export interface AdvancedTool {name:string;description:string;run:()=>void;}
-export interface SettingsTools {installer?:()=>void;enabled:()=>boolean;saveEnabled:(v:boolean)=>Promise<void>;tools:AdvancedTool[];}
+export interface SettingsTools {diagnostics?:()=>void;installer?:()=>void;enabled:()=>boolean;saveEnabled:(v:boolean)=>Promise<void>;tools:AdvancedTool[];}
 export class ChatSettingsTab extends PluginSettingTab {
  constructor(app:App,plugin:Plugin,private get:()=>ChatSettings,private save:(s:ChatSettings)=>Promise<void>,private tools?:SettingsTools,private services?:{secrets:AgentSecrets;agent:ProviderAgent}){super(app,plugin);}
  private testing:AbortController|null=null;
@@ -13,6 +14,7 @@ export class ChatSettingsTab extends PluginSettingTab {
  display():void {
   const el=this.containerEl;el.empty();el.createEl('h2',{text:'接页 Carddesk'});
   if(this.tools?.installer)new Setting(el).setName('多库安装与更新').setDesc('选择其他Vault，只更新接页程序，保留各库自己的配置和阅读数据。').addButton(b=>b.setButtonText('选择 Vault').onClick(()=>this.tools!.installer!()));
+  if(this.tools?.diagnostics)new Setting(el).setName('诊断与故障报告').setDesc('按当前库保留最近500条脱敏记录；不含Key、材料正文、完整聊天或原始异常。报告导出到Carddesk/diagnostics，不会自动上传。').addButton(b=>b.setButtonText('导出故障报告').onClick(()=>this.tools!.diagnostics!()));
   el.createEl('h3',{text:'AI 服务'});
   el.createEl('p',{text:'配置后可用于聊天、拆卡和关联检查，无需安装 Codex。仅发送你确认的材料与对话；模型服务按其账户规则计费。'});
   const value:ChatSettings=JSON.parse(JSON.stringify(this.get()));value.api??=defaultApiSettings();
@@ -20,7 +22,8 @@ export class ChatSettingsTab extends PluginSettingTab {
   const section=el.createDiv(),status=el.createEl('p');status.setAttribute('role','status');
   const run=async(work:()=>Promise<void>)=>{if(busy)return;busy=true;const controls=Array.from(el.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>('input,button:not([data-carddesk-cancel]),select')).map(e=>({e,disabled:e.disabled}));for(const {e} of controls)e.disabled=true;try{await work();}catch(e){status.setText(String(e));}finally{busy=false;for(const {e,disabled} of controls)e.disabled=disabled;}};
   const validate=()=>{validateProvider(value,true);if(!safePath(value.cards))throw Error('卡片目录必须为安全的 Vault 相对路径');const old=this.get();if(providerKind(value)!=='codex'&&!pendingKey&&old.api?.keyRef&&old.api.keyRef===api().keyRef&&(providerKind(old)!==providerKind(value)||apiBase(old)!==apiBase(value)))throw Error('服务地址已改变，请重新输入该地址对应的 API Key；不会自动转发旧密钥');};
-  const temporary=async(work:(s:ChatSettings,signal:AbortSignal)=>Promise<void>)=>{validate();if(!this.services)throw Error('AI 服务尚未初始化');const draft:ChatSettings=JSON.parse(JSON.stringify(value));let ref='';try{if(pendingKey){ref=this.services.secrets.save(pendingKey,false);draft.api!.keyRef=ref;}if(!this.services.secrets.read(draft.api!.keyRef))throw Error('未找到 API Key，请重新输入');const controller=new AbortController();this.testing=controller;if(cancel)cancel.hidden=false;await work(draft,controller.signal);}finally{if(ref)this.services.secrets.clear(ref);this.testing=null;if(cancel)cancel.hidden=true;}};
+  const temporaryWork=async(work:(s:ChatSettings,signal:AbortSignal)=>Promise<void>)=>{validate();if(!this.services)throw Error('AI 服务尚未初始化');const draft:ChatSettings=JSON.parse(JSON.stringify(value));let ref='';try{if(pendingKey){ref=this.services.secrets.save(pendingKey,false);draft.api!.keyRef=ref;}if(!this.services.secrets.read(draft.api!.keyRef))throw Error('未找到 API Key，请重新输入');const controller=new AbortController();this.testing=controller;if(cancel)cancel.hidden=false;await work(draft,controller.signal);}finally{if(ref)this.services.secrets.clear(ref);this.testing=null;if(cancel)cancel.hidden=true;}};
+  const temporary=(work:(s:ChatSettings,signal:AbortSignal)=>Promise<void>)=>{const run=()=>temporaryWork(work);return diagnostics(this.app)?.run({stage:'connection',phase:'validation'},run)??run();};
   const draw=()=>{section.empty();
    new Setting(section).setName('服务类型').addDropdown(d=>d.addOption('openai','OpenAI 官方 API').addOption('compatible','OpenAI 兼容接口').addOption('codex','本地 Codex（高级）').setValue(providerKind(value)).onChange(v=>{value.connection=v as ProviderKind;pendingKey='';api().keyRef='';draw();}));
    if(providerKind(value)==='codex'){
@@ -42,7 +45,7 @@ export class ChatSettingsTab extends PluginSettingTab {
     new Setting(advanced).setName('图片识别模型（可选）').setDesc('留空与聊天共用模型，使用同一 API 地址和 Key。').addText(t=>t.setValue(api().visionModel).onChange(v=>api().visionModel=v.trim()));
     new Setting(advanced).setName('超时（秒）').setDesc('10～600 秒；失败保留已保存进度，不自动重试。').addText(t=>t.setValue(String(api().timeoutMs/1000)).onChange(v=>api().timeoutMs=Number(v)*1000));
     new Setting(advanced).setName('最大输出 tokens').setDesc('256～32000，须在所选模型支持范围内；兼容接口可能有额外限制。').addText(t=>t.setValue(String(api().maxOutputTokens)).onChange(v=>api().maxOutputTokens=Number(v)));
-    new Setting(section).setName('连接测试').setDesc('向当前地址发送固定短文本，不读取笔记；会产生一次 API 请求，不测试图片能力。').addButton(b=>b.setButtonText('测试连接').onClick(()=>{void run(()=>temporary(async(s,signal)=>{status.setText('正在测试…');await this.services!.agent.run(configuredRequest(s,{prompt:'只回复 OK，不使用工具。',signal,onText:()=>{}}));if(!signal.aborted)status.setText('文本连接成功。图片能力需在导入时单独验证；请保存配置。');}));}));
+    new Setting(section).setName('连接测试').setDesc('向当前地址发送固定短文本，不读取笔记；会产生一次 API 请求，不测试图片能力。').addButton(b=>b.setButtonText('测试连接').onClick(()=>{void run(()=>temporary(async(s,signal)=>{status.setText('正在测试…');await this.services!.agent.run(configuredRequest(s,{diagnostic:{stage:'connection'},prompt:'只回复 OK，不使用工具。',signal,onText:()=>{}}));if(!signal.aborted)status.setText('文本连接成功。图片能力需在导入时单独验证；请保存配置。');}));}));
     new Setting(section).setName('清除当前密钥').setDesc('清除本次内存或 Obsidian 中该引用的密钥，其他库保持独立。').addButton(b=>b.setButtonText('清除密钥').onClick(()=>{void run(async()=>{const ref=api().keyRef;if(ref)this.services?.secrets.clear(ref);api().keyRef='';pendingKey='';await this.save(value);draw();status.setText('密钥已清除；如需使用，请重新输入。');});}));
    }
    new Setting(section).setName('对话卡片目录').setDesc('Vault 相对目录；默认 Cards/Chat。').addText(t=>t.setValue(value.cards).onChange(v=>value.cards=v.trim()));

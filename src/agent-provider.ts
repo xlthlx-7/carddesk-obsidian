@@ -1,3 +1,4 @@
+import type {DiagnosticContext} from './diagnostics';
 import {ProxySettings,validateProxyUrl} from './proxy-settings';
 export type ProviderKind='openai'|'compatible'|'codex';
 export interface ApiSettings extends ProxySettings {baseUrl:string;keyRef:string;visionModel:string;images:boolean;timeoutMs:number;maxOutputTokens:number;}
@@ -5,7 +6,7 @@ export interface ProviderSettings {codexPath:string;model:string;connection?:Pro
 export interface ProviderIdentity {kind:ProviderKind;endpoint:string;model:string;}
 export interface AgentUsage {inputTokens?:number;outputTokens?:number;}
 export interface AgentMetadata extends ProviderIdentity {usage?:AgentUsage;}
-export interface AgentRequest {executable?:string;model?:string;settings?:ProviderSettings;prompt:string;signal:AbortSignal;onText:(text:string)=>void;images?:string[];onMetadata?:(metadata:AgentMetadata)=>void;}
+export interface AgentRequest {diagnostic?:DiagnosticContext;onTransport?:(status:number)=>void;executable?:string;model?:string;settings?:ProviderSettings;prompt:string;signal:AbortSignal;onText:(text:string)=>void;images?:string[];onMetadata?:(metadata:AgentMetadata)=>void;}
 export interface AgentAdapter {run(request:AgentRequest):Promise<string>;}
 export const defaultApiSettings=():ApiSettings=>({baseUrl:'https://api.openai.com/v1',keyRef:'',visionModel:'',images:false,timeoutMs:180000,maxOutputTokens:4096,proxyMode:'system',proxyUrl:''});
 export const providerKind=(s:ProviderSettings):ProviderKind=>s.connection??'codex';

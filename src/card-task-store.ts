@@ -1,3 +1,4 @@
+import {diagnostics} from './diagnostics';
 import {App, TFile, TFolder} from 'obsidian';
 import {CardTask, validateTask} from './card-task-model';
 export async function ensureTaskFolder(app:App,path:string):Promise<void>{
@@ -17,7 +18,8 @@ export class CardTaskStore {
   this.queue=next.catch(()=>{});return next;
  }
  /** Journal first: an interrupted source write remains explicitly resumable. */
- async prepareSource(task:CardTask,stopped:()=>boolean=()=>false):Promise<void>{
+ async prepareSource(task:CardTask,stopped:()=>boolean=()=>false):Promise<void>{const work=()=>this.prepareSourceWork(task,stopped);return diagnostics(this.app)?.run({stage:'task-source',phase:'save',taskId:task.id},work)??work();}
+ private async prepareSourceWork(task:CardTask,stopped:()=>boolean):Promise<void>{
   if(!task.preparingSource)throw Error('任务原文已准备完成');
   const check=()=>{if(stopped())throw Error('已停止，可从任务列表继续保存材料');};check();
   await this.save(task);check();await ensureTaskFolder(this.app,task.source.path);check();

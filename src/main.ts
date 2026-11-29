@@ -1,3 +1,4 @@
+import {installDiagnostics,exportDiagnostics} from './diagnostics';
 import {VaultInstallerModal} from './vault-installer-modal';
 import {ReadingRecordsModal} from './reading-records';
 import {EditDraft} from './edit-drafts';
@@ -30,7 +31,7 @@ export default class CarddeskPlugin extends Plugin {
   try{this.store.load(await this.loadData());}catch(error){this.store.blocked=true;new Notice('接页无法读取保存数据：'+String(error));}
   this.agent=validateAgentState(this.store.data.agent??defaultAgentState());
   const persist=()=>this.store.setAgent(this.agent);
-  this.secrets=new AgentSecrets(this.app);const modelAgent=new ProviderAgent(this.secrets);
+  this.secrets=new AgentSecrets(this.app);const diagnostic=await installDiagnostics(this.app,(this.manifest.dir??this.app.vault.configDir+'/plugins/carddesk')+'/diagnostics.json',()=>new Notice('接页诊断日志无法保存或读取；业务进度独立保存，故障报告会注明日志不完整。'));const modelAgent=new ProviderAgent(this.secrets,undefined,undefined,diagnostic);
   this.registerView(CHAT_VIEW_TYPE,leaf=>new ChatView(leaf,()=>this.agent,persist,modelAgent));
   const openChat=async(primary='',choices:string[]=[])=>{
    let leaf=this.app.workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0];
@@ -110,7 +111,7 @@ export default class CarddeskPlugin extends Plugin {
   this.addCommand({id:'check-agent-package',name:'检查 Agent 卡片包',checkCallback:checking=>{if(!advanced())return false;if(!checking)checkPackage();return true;}});
   let installerModal:VaultInstallerModal|null=null;
   const openInstaller=()=>{if(installerModal){new Notice('多库安装窗口已打开');return;}installerModal=new VaultInstallerModal(this.app,this.manifest.dir,()=>{installerModal=null;});installerModal.open();};
-  this.addSettingTab(new ChatSettingsTab(this.app,this,()=>this.agent.settings,async settings=>{const previous=this.agent.settings;this.agent.settings=settings;try{await persist();}catch(e){this.agent.settings=previous;throw e;}},{installer:openInstaller,enabled:advanced,saveEnabled:v=>this.store.setAdvancedCommands(v),tools:[
+  this.addSettingTab(new ChatSettingsTab(this.app,this,()=>this.agent.settings,async settings=>{const previous=this.agent.settings;this.agent.settings=settings;try{await persist();}catch(e){this.agent.settings=previous;throw e;}},{diagnostics:()=>safe(async()=>{const path=await exportDiagnostics(this.app);new Notice('故障报告已导出：'+path);}),installer:openInstaller,enabled:advanced,saveEnabled:v=>this.store.setAdvancedCommands(v),tools:[
    {name:'导出 Agent 说明',description:'供外部 Codex / Claude Code 等工具拆卡使用。插件内整理不需要导出。',run:exportInstructions},
    {name:'检查 Agent 卡片包',description:'校验外部 Agent 生成的文件包，检查后再打开阅读入口。',run:checkPackage},
    {name:'整理旧卡片属性',description:'先打开旧卡；预览把 Sources / Raw / Updated 移入顶部属性，确认后备份并转换。',run:migrateCurrent},

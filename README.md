@@ -67,3 +67,6 @@ API支持官方Responses及兼容Chat Completions，模型服务需要相应账�
 项目从 [Carddesk](https://github.com/xlthlx-7/carddesk) 拆出，插件 ID 仍为 carddesk，不能在同一库同时安装两份。[来源记录](docs/PROVENANCE.md)。0.3.4 Release 保留；0.4.0 按预发布版交付，不自动合并 main。
 
 [开发计划](docs/PLAN_0.4.0.md) · [待办](docs/TODO.md) · [测试决策日志](docs/TEST_OPTIMIZATION_LOG.md) · [开发版验证](docs/VALIDATION_0.4.0.md)
+
+
+开发版提供按Vault隔离的脱敏诊断和一键故障报告：设置→接页Carddesk→导出故障报告，拆卡错误区也可导出。最近500条记录定位阶段、批次、原因及恢复方式，不包含Key、原文或完整聊天，不自动上传。见[诊断说明](docs/DIAGNOSTICS.md)。
