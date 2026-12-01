@@ -2,11 +2,11 @@
 
 **[查看产品介绍与宣传视频](https://xlthlx-7.github.io/carddesk-obsidian/)**
 
-当前开发构建 **0.5.0** 支持直接配置 OpenAI 官方 API / OpenAI 兼容接口，并包含插件内知识整理任务：[操作说明](docs/MATERIAL_TASK_GUIDE.md) · [开发计划](docs/PLAN_0.5.0.md)。已发布版本仍为 0.4.0。
+当前发布版本 **0.5.0** 支持直接配置 OpenAI 官方 API / OpenAI 兼容接口，并包含插件内知识整理任务：[操作说明](docs/MATERIAL_TASK_GUIDE.md) · [开发计划](docs/PLAN_0.5.0.md)。[下载 0.5.0](https://github.com/xlthlx-7/carddesk-obsidian/releases/tag/v0.5.0) · [0.5.0 安装说明](docs/INSTALL_0.5.0.md) · [更新内容](docs/RELEASE_NOTES_0.5.0.md)。
 
 0.4.0 已有能力：在卡片中渐进阅读，向 Codex 提问，再把有价值的回答整理为关联卡片。保持原有嵌套布局、内链原地展开、多分支、收起与返回上层。
 
-[下载 0.4.0](https://github.com/xlthlx-7/carddesk-obsidian/releases/tag/v0.4.0) · [聊天与转卡操作说明](docs/CHAT_GUIDE.md) · [安装说明](docs/INSTALL.md) · [已知限制](docs/KNOWN_LIMITATIONS.md)
+[下载 0.5.0](https://github.com/xlthlx-7/carddesk-obsidian/releases/tag/v0.5.0) · [聊天与转卡操作说明](docs/CHAT_GUIDE.md) · [安装说明](docs/INSTALL.md) · [已知限制](docs/KNOWN_LIMITATIONS.md)
 
 ## 构建与安装
 
