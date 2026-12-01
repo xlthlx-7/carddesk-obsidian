@@ -2,13 +2,14 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
+import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 const out=await build({entryPoints:['src/vault-installer.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {VaultInstaller,PROGRAM_FILES,obsidianRegistry}=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].text).toString('base64'));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 async function fixture(t){
- const base=await fs.mkdtemp('/private/tmp/carddesk-installer-');t.after(()=>fs.rm(base,{recursive:true,force:true}));const current=path.join(base,'Current'),source=path.join(current,'.obsidian','plugins','carddesk');await fs.mkdir(source,{recursive:true});
+ const base=await fs.mkdtemp(path.join(tmpdir(),'carddesk-installer-'));t.after(()=>fs.rm(base,{recursive:true,force:true}));const current=path.join(base,'Current'),source=path.join(current,'.obsidian','plugins','carddesk');await fs.mkdir(source,{recursive:true});
  const programs={'main.js':Buffer.from('// current build\n'),'manifest.json':Buffer.from(JSON.stringify({id:'carddesk',version:'0.5.0'})),'styles.css':Buffer.from('.carddesk {color: red;}')};
  for(const [name,bytes]of Object.entries(programs))await fs.writeFile(path.join(source,name),bytes);
  async function vault(name,version='0.3.4',configDir='.obsidian'){
