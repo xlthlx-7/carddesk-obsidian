@@ -1,6 +1,6 @@
 # 0.5.0：插件内知识整理任务
 
-知识整理基线分支：`codex/v0.5.0-internal-card-tasks`；UX-001开发分支：`codex/ux001-sample-first`；多库工具分支：`codex/multi-vault-installer`；当前整份PDF分支：`codex/pdf-document-batches`（继承三步交互/API分支），详见[样卡试拆计划](PLAN_UX001.md)。基线：已验收的 0.4.0 与发布记录。当前为开发构建，未发布 0.5.0 Release，不合并 main。
+知识整理基线分支：`codex/v0.5.0-internal-card-tasks`；UX-001开发分支：`codex/ux001-sample-first`；多库工具分支：`codex/multi-vault-installer`；当前章节/组件分支：`codex/docling-original-chapters`（继承三步交互/API分支），详见[样卡试拆计划](PLAN_UX001.md)。基线：已验收的 0.4.0 与发布记录。当前为开发构建，未发布 0.5.0 Release，不合并 main。
 
 ## 已实现范围
 
@@ -11,7 +11,7 @@
 - 重复卡显式复用，其他关系显式采用，旧卡不改写。
 - 卡片包校验、完整文件预览、确认写入入口/新卡/清单、逐文件恢复与冲突保护。
 - 常见语言高亮、受限 Mermaid 渲染，阅读/聊天/生成卡共用代码块策略。
-- 五个常用命令、统一拆卡入口、阅读记录管理、就地恢复与设置中的高级工具；旧命令ID保留。
+- 六个常用命令、书籍/快速两种材料处理入口、阅读记录管理、就地恢复与设置中的高级工具；旧命令ID保留。
 - 复用 0.4.0 的 Codex 隔离调用、文件协议、渐进阅读、聊天和编辑。
 
 任务独立存放在 Vault 的 Carddesk/tasks，不扩充聊天 data.json，不把材料保存在插件源码中。流程由插件编排，模型使用统一服务接口，支持官方/兼容API和原本机Codex。

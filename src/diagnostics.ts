@@ -5,34 +5,37 @@ export interface DiagnosticContext {outputTokenLimit?:number;stage:DiagnosticSta
 const stages:DiagnosticStage[]=['agent','connection','models','chat','chat-card','material-import','material-extract','material-recognize','task-settings','task-plan','document-digest','document-outline','document-plan','task-sample','task-generate','task-relations','task-search','task-inspect','task-publish','task-source'];
 const phases:DiagnosticPhase[]=['operation','request','validation','source','save','write'];
 const reasons={
- plan_field:['主题卡片字段缺失或类型错误','检查报告中的主题序号与fieldState；核对模型结构化输出能力后手动重试该批，不自动猜测或补造卡片。'],
+ plan_field:['主题卡片字段缺失或类型错误','检查主题序号与fieldState；新版规划可补试一次，仍失败则记录待补做，不自动猜测或补造卡片。'],
  plan_empty:['主题没有规划任何卡片','该主题必须规划卡片，或将来源明确归入其他主题/取舍记录；不会自动丢弃空主题的来源。'],
  plan_budget:['卡片计划超过可用总量预算','按报告limit与actualCount核对任务/材料批次预算，调整规模或拆法后明确继续；不截断卡片列表。'],
  stopped:['用户停止或操作已取消','从最近任务核对已保存进度后手动继续；不会自动重发。'],
  auth:['密钥不可用或访问权限不足','在AI服务设置核对Key与模型权限，保存后测试连接；不要把Key写入报告。'],
  quota:['账户额度不足','检查服务商账户额度，处理后手动继续。'],
- rate_limit:['服务商限流','稍后手动重试，保留已保存进度。'],
- timeout:['请求超时','检查网络/服务状态，核对已保存进度后手动继续；未落盘结果可能重新计费。'],
- network:['连接、代理或TLS异常','检查AI服务地址、代理和证书后测试连接；不关闭TLS校验。'],
+ rate_limit:['服务商限流','拆卡/识别请求退避重试最多两次；持续失败则暂缓本批，连续多批不可用时暂停。已有进度保留。'],
+ timeout:['请求超时','拆卡/识别最多自动重试两次；持续失败暂缓本批或暂停。检查网络/服务状态，未落盘请求重试可能再次计费。'],
+ network:['连接、代理或TLS异常','临时连接失败有限重试；持续失败请检查AI服务地址、代理和证书，不关闭TLS校验。'],
  filtered:['服务商内容过滤导致输出未完成','核对材料与服务商规则；不要通过增加输出预算或自动重试绕过过滤。'],
  incomplete:['API报告未完成，具体原因未识别','查看incompleteReason并核对服务状态；保留进度后手动处理，不自动重发。'],
- truncated:['模型输出截断或超过长度限制','核对输出长度设置；减少生成规模或调整拆法，保留已有任务。'],
+ truncated:['模型输出截断或超过长度限制','新版正文批次可拆为单卡继续；单卡或规划仍截断则记待补做，核对输出预算。已有任务保留，不自动提额。'],
  context:['材料或请求超过上下文/容量限制','缩小材料范围、候选或卡片规模后重新确认；不自动截断原文。'],
- json:['返回结果不是预期JSON','核对接口协议和模型结构化输出能力，再手动重试本步骤。'],
+ json:['返回结果不是预期JSON','新版拆卡/识别可补试一次；仍无效则暂缓本批并继续独立内容，之后核对协议或模型能力补做。'],
  conflict:['任务、来源或输出发生外部变化','停止操作并备份，核对原文件后重新打开任务；不要强行覆盖。'],
  storage:['本地文件读取或写入失败','检查目录权限、磁盘与同步状态；重新打开核对已落盘进度后继续。'],
  provider:['服务或模型配置不匹配','核对AI服务配置；换服务须在任务中明确确认。'],
- service:['模型服务返回异常','检查服务商状态，稍后手动继续。'],
- review:['材料取舍尚未人工核对','查看材料取舍记录中的原文和理由，明确确认或重新规划；不必直接重试模型。'],
- coverage:['模型结果遗漏或错误分配来源片段','重试本批并核对拆法；原文快照与已有卡片保留，覆盖校验不会自动放宽。'],
- links:['模型返回未授权、重复或无效关联','重试关联检查，或在正文已齐全时明确跳过关联；不会自动采用无效链接。'],
- identity:['模型返回的卡片或批次编号、数量不符','重试当前批次，检查模型结构化输出能力；不混入错误批次内容。'],
- validation:['模型结果未通过内容或结构校验','查看任务当前具体原因，核对拆法后重试本批；已保存内容保留。'],
+ service:['模型服务返回异常','拆卡/识别最多退避重试两次；连续多个批次不可用时暂停，之后检查服务商状态再继续。'],
+ review:['材料取舍尚未人工核对','可选核对并明确确认略过；新版任务也可不核对继续，将未核对片段重新纳入计划，不视为同意删除。'],
+ coverage:['模型结果遗漏或错误分配来源片段','新版本批可补试一次或暂缓，继续其他独立内容；原文快照与已有卡片保留，覆盖校验不放宽。'],
+ links:['模型返回未授权、重复或无效关联','新版关联可补试一次，仍失败记录待补做并暂缓；正文齐全可预览确认保存，不采用无效链接。'],
+ identity:['模型返回的卡片或批次编号、数量不符','新版当前批次补试一次，仍失败暂缓并继续独立内容；不混入错误批次内容。'],
+ validation:['模型结果未通过内容或结构校验','新版本步骤有限补试，仍失败则记录待补做；查看具体原因后补做，已保存内容保留。'],
  unknown:['未分类异常（原始错误不进入日志）','查看页面具体原因，导出报告并说明操作步骤；重新打开核对进度后再继续。']
 } as const;
 export type DiagnosticCode=keyof typeof reasons;
 export interface PlanFailureDetails {themeIndex?:number;actualCount?:number;limit?:number;fieldState?:'missing'|'not-array'|'empty'|'invalid-count';valueType?:'null'|'object'|'string'|'number'|'boolean'|'undefined';}
-export class PlanValidationError extends Error {constructor(readonly diagnosticCode:'plan_field'|'plan_empty'|'plan_budget',message:string,readonly details:PlanFailureDetails={}){super(message);this.name='PlanValidationError';}}
+/** These boundaries are authoritative; message matching must not turn them into local model errors. */
+export class TaskPauseError extends Error {constructor(error:unknown,readonly diagnosticCode:'provider'|'context'='provider'){super(error instanceof Error?error.message:String(error));this.name='TaskPauseError';}}
+export class TaskPersistenceError extends Error {constructor(error:unknown){super(error instanceof Error?error.message:String(error));this.name='TaskPersistenceError';}}
+export class PlanValidationError extends Error {constructor(readonly diagnosticCode:'plan_field'|'plan_empty'|'plan_budget'|'coverage'|'identity',message:string,readonly details:PlanFailureDetails={}){super(message);this.name='PlanValidationError';}}
 export type IncompleteReason='max_output_tokens'|'length'|'content_filter'|'max_messages'|'steered'|'unknown';
 export interface FailureDetails extends PlanFailureDetails {incompleteReason?:IncompleteReason;outputTokenLimit?:number;}
 export class IncompleteResponseError extends Error {
@@ -43,6 +46,8 @@ export function diagnosticDetails(error:unknown):FailureDetails{return error ins
 export interface DiagnosticEvent extends FailureDetails {id:string;at:string;operationId:string;stage:DiagnosticStage;phase:DiagnosticPhase;status:'complete'|'error'|'stopped';durationMs:number;taskId?:string;batch?:string;saved?:number;total?:number;provider?:'openai'|'compatible'|'codex';httpStatus?:number;code?:DiagnosticCode;reason?:string;recovery?:string;}
 const uuid=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
 export function diagnosticCode(error:unknown,phase:DiagnosticPhase='operation'):DiagnosticCode {
+ if(error instanceof TaskPauseError)return error.diagnosticCode;
+ if(error instanceof TaskPersistenceError)return 'storage';
  if(error instanceof IncompleteResponseError)return ['max_output_tokens','length'].includes(error.incompleteReason)?'truncated':error.incompleteReason==='content_filter'?'filtered':'incomplete';
  if(error instanceof PlanValidationError)return error.diagnosticCode;
  if(error instanceof SyntaxError)return 'json';

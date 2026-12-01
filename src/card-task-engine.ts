@@ -1,3 +1,4 @@
+import {TaskPauseError,TaskPersistenceError,temporaryCodes,localCodes,recoveryCode,abortableDelay} from './task-recovery';
 import {diagnostics,diagnosticCode,diagnosticDetails,DiagnosticContext,DiagnosticStage} from './diagnostics';
 import {TaskPreferences,validatePreferences,preferencesPrompt,taskCardBody} from './task-options';
 import {binaryHash} from './material-hash';
@@ -9,13 +10,22 @@ import {CardTaskStore, ensureTaskFolder} from './card-task-store';
 import {validatePackage, Validation} from './protocol-validator';
 import {readingMarkdown} from './card-metadata';
 import {displayMarkdown,legacyDisplayMarkdown} from './chat-markdown';
+export interface TaskRuntime {
+ stage:DiagnosticStage;phase:string;batch?:string;startedAt:number;lastActivityAt:number;retry:number;retrying:boolean;correcting:boolean;
+ saved:{chunks:number;digests:number;outline:number;planned:number;cards:number;slots:number;links:number;active:number;written:number;artifacts:number;pendingSlots:number;pendingTotal:number;};
+}
 export class CardTaskEngine {
+ private live=new Map<string,{startedAt:number;lastActivityAt:number;retry:number;retrying:boolean;correcting:boolean;saved:TaskRuntime['saved']}>();
+ private savedCounts(t:CardTask):TaskRuntime['saved']{return {chunks:t.book?.chunks.length??0,digests:t.book?.digests.length??0,outline:t.book?.outline.length??0,planned:t.book?.planned.length??0,cards:t.cards.length,slots:t.trial?.slots.length??t.plan.reduce((n,s)=>n+s.count,0),links:t.book?.linksDone.length??0,active:t.cards.filter(c=>c.mode!=='skip').length,written:t.written.length,artifacts:t.artifacts.length,pendingSlots:t.book?.planning?.slots.length??0,pendingTotal:t.book?.planning?.sections.reduce((n,s)=>n+s.count,0)??0};}
+ runtime(t:CardTask):TaskRuntime|null{const live=this.live.get(t.id),context=this.diagnosticContexts.get(t);return live&&context?{...live,saved:{...live.saved},stage:context.stage,phase:context.phase??'operation',batch:context.batch}:null;}
+ private activity(t:CardTask,signal?:AbortSignal){if(signal&&this.running.get(t.id)?.signal!==signal)return;const live=this.live.get(t.id);if(live)live.lastActivityAt=Date.now();}
+
  private diagnosticContexts=new WeakMap<CardTask,DiagnosticContext>();
  private diagnosticProgress(task:CardTask,context:DiagnosticContext){if(context.stage==='document-digest')return {saved:task.book?.digests.length,total:task.book?.chunks.length};if(context.stage==='document-outline')return {saved:task.book?.outline.length?1:0,total:1};if(context.stage==='document-plan'){const p=task.book?.planning;return p?{saved:p.slots.length,total:p.sections.reduce((n,s)=>n+s.count,0)}:{saved:task.book?.planned.length,total:task.book?.chunks.length};}if(context.stage==='task-publish')return {saved:task.written.length,total:task.artifacts.length};return {saved:task.cards.length,total:task.trial?.slots.length};}
- protected trace(task:CardTask,stage:DiagnosticStage,batch?:string){const old=this.diagnosticContexts.get(task);this.diagnosticContexts.set(task,{stage,batch,phase:'validation',taskId:task.id,operationId:old?.operationId??crypto.randomUUID(),saved:task.cards.length,total:task.trial?.slots.length});}
+ protected trace(task:CardTask,stage:DiagnosticStage,batch?:string){this.activity(task);const old=this.diagnosticContexts.get(task);this.diagnosticContexts.set(task,{stage,batch,phase:'validation',taskId:task.id,operationId:old?.operationId??crypto.randomUUID(),saved:task.cards.length,total:task.trial?.slots.length});}
 
  private running=new Map<string,AbortController>();
- private operations=new WeakMap<AbortSignal,{settings:ChatSettings;audit:()=>Promise<void>}>();
+ private operations=new WeakMap<AbortSignal,{settings:ChatSettings;audit:()=>Promise<void>;temporaryFailures?:number;correction?:string}>();
  constructor(private app:App,readonly store:CardTaskStore,private agent:AgentAdapter,private settings:()=>ChatSettings){}
  busy(id:string){return this.running.has(id);}
  stop(id:string){this.running.get(id)?.abort();}
@@ -24,27 +34,55 @@ export class CardTaskEngine {
  providerChange(task:CardTask):boolean {try{return this.changed(task,this.settings());}catch{return false;}}
  private changed(task:CardTask,settings:ChatSettings){const next=providerIdentity(settings);return task.ai?!sameProvider(task.ai.approved,next):providerKind(settings)!=='codex'&&(task.plan.length>0||task.cards.length>0);}
  async approveProvider(task:CardTask){await this.action(task,async()=>{const settings=this.operations.get(this.running.get(task.id)!.signal)!.settings;task.ai={approved:providerIdentity(settings),history:task.ai?.history??[]};});}
+ protected waitRetry(ms:number,signal:AbortSignal){return abortableDelay(ms,signal);}
  protected async request(task:CardTask,prompt:string,signal:AbortSignal):Promise<string>{
-  const operation=this.operations.get(signal),settings=operation?.settings??JSON.parse(JSON.stringify(this.settings()));validateProvider(settings,true);
-  if(this.changed(task,settings))throw Error('AI 服务或模型已改变；请先确认后续使用当前服务，已有结果保持不变');
+  const runtime=this.live.get(task.id);if(runtime){runtime.retry=0;runtime.retrying=false;}
+  for(let attempt=0;;attempt++){
+   try{return await this.requestOnce(task,prompt,signal);}catch(error){
+    if(signal.aborted||error instanceof TaskPauseError||error instanceof TaskPersistenceError||!temporaryCodes.has(diagnosticCode(error))||attempt>=2)throw error;
+    if(runtime){runtime.retry=attempt+1;runtime.retrying=true;this.activity(task,signal);}try{await this.waitRetry(1000*2**attempt,signal);}finally{if(runtime)runtime.retrying=false;}
+   }
+  }
+ }
+ protected clearFailure(task:CardTask,stage:DiagnosticStage,batch:string){if(task.recovery)task.recovery.failures=task.recovery.failures.filter(f=>f.stage!==stage||f.batch!==batch);}
+ /** Storage/audit failures always escape; only model/validation failures may be deferred. */
+ protected async localStep(task:CardTask,stage:DiagnosticStage,batch:string,signal:AbortSignal,work:()=>Promise<void>):Promise<boolean>{
+  const operation=this.operations.get(signal);
+  for(let attempt=0;;attempt++){
+   try{await work();this.clearFailure(task,stage,batch);if(operation)operation.temporaryFailures=0;return true;}catch(error){
+    if(signal.aborted||error instanceof TaskPauseError||error instanceof TaskPersistenceError)throw error;
+    const code=recoveryCode(error,this.diagnosticContexts.get(task)?.phase??'operation'),temporary=temporaryCodes.has(code);
+    if(!temporary&&!localCodes.has(code))throw error;if(!temporary&&operation)operation.temporaryFailures=0;
+    await diagnostics(this.app)?.record({stage,batch,taskId:task.id,phase:this.diagnosticContexts.get(task)?.phase??'validation',status:'error',code,durationMs:0,...diagnosticDetails(error)});
+    // Content refusals are recorded, never retried to bypass the provider's decision.
+    if(!temporary&&!['filtered','incomplete','context','truncated','plan_budget'].includes(code)&&attempt===0){if(this.live.get(task.id))this.live.get(task.id)!.correcting=true;if(operation)operation.correction='上一轮本步骤校验失败（'+code+'）。'+(code==='coverage'?'unitIds只能使用本次units提供的id；不要把页码、行号或自行连续编号当作来源id，检查遗漏及重复。':code==='identity'?'必须逐一使用请求提供的编号，返回数量与本段请求一致，不新增或重命名。':'重新核对返回格式、请求编号和来源覆盖。')+'只修正本步骤，不虚构或删除内容。';continue;}
+    task.recovery??={failures:[],retainedUnitIds:[]};this.clearFailure(task,stage,batch);task.recovery.failures.push({stage,batch,code});
+    if(temporary&&operation&&(operation.temporaryFailures=(operation.temporaryFailures??0)+1)>=2)throw Error('连续多个批次的 AI 服务不可用，已暂停请求；已保存进度保留');
+    return false;
+   }finally{if(operation&&attempt>0)delete operation.correction;if(attempt>0&&this.live.get(task.id))this.live.get(task.id)!.correcting=false;}
+  }
+ }
+ private async requestOnce(task:CardTask,prompt:string,signal:AbortSignal):Promise<string>{
+  const operation=this.operations.get(signal),settings=operation?.settings??JSON.parse(JSON.stringify(this.settings()));const preflight=this.diagnosticContexts.get(task);if(preflight)preflight.phase='operation';try{validateProvider(settings,true);}catch(error){throw new TaskPauseError(error);}if(operation?.correction)prompt=operation.correction+'\n'+prompt;
+  if(this.changed(task,settings))throw new TaskPauseError('AI 服务或模型已改变；请先确认后续使用当前服务，已有结果保持不变');
   if(prompt.length>140000)throw Error('本批上下文超过 140000 字符，请减少卡片或候选');if(signal.aborted)throw Error('已停止');
   // Save an attempt before transmission; a restart never silently resends it.
-  const identity=providerIdentity(settings);task.ai??={approved:identity,history:[]};if(task.ai.history.length>=(task.schemaVersion===3?1200:300))throw Error('本任务调用记录达到上限，请新建任务');
+  const identity=providerIdentity(settings);task.ai??={approved:identity,history:[]};if(task.ai.history.length>=(task.schemaVersion===3?1200:300))throw new TaskPauseError('本任务调用记录达到上限，请新建任务','context');
   const context=this.diagnosticContexts.get(task);if(context){context.phase='request';if(providerKind(settings)!=='codex')context.outputTokenLimit=['document-digest','document-outline','document-plan','task-plan'].includes(context.stage)?settings.api?.planningMaxOutputTokens??8192:settings.api?.maxOutputTokens;}
   const record={at:new Date().toISOString(),provider:identity,status:'pending' as 'pending'|'complete'|'error'};task.ai.history.push(record);await operation?.audit();
-  try{if(signal.aborted)throw Error('已停止');const text=await this.agent.run(configuredRequest(settings,{...(context&&['document-digest','document-outline','document-plan','task-plan'].includes(context.stage)?{outputTokens:settings.api?.planningMaxOutputTokens??8192}:{}),diagnostic:context,prompt,signal,onText:()=>{},onMetadata:m=>{record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();if(context)context.phase='validation';return text;}
+  try{if(signal.aborted)throw Error('已停止');const text=await this.agent.run(configuredRequest(settings,{...(context&&['document-digest','document-outline','document-plan','task-plan'].includes(context.stage)?{outputTokens:settings.api?.planningMaxOutputTokens??8192}:{}),diagnostic:context,prompt,signal,onText:()=>this.activity(task,signal),onMetadata:m=>{this.activity(task,signal);record.provider=m;}}));if(signal.aborted)throw Error('已停止');record.status='complete';await operation?.audit();if(context)context.phase='validation';return text;}
   catch(error){record.status='error';await operation?.audit();throw error;}
  }
  async action(task:CardTask,work:(signal:AbortSignal,checkpoint:()=>Promise<void>)=>Promise<void>):Promise<void>{
-  if(this.busy(task.id))throw Error('任务已有操作进行中');const controller=new AbortController();this.running.set(task.id,controller);
+  if(this.busy(task.id))throw Error('任务已有操作进行中');const controller=new AbortController();this.running.set(task.id,controller);this.live.set(task.id,{startedAt:Date.now(),lastActivityAt:Date.now(),retry:0,retrying:false,correcting:false,saved:this.savedCounts(task)});
   let durable=JSON.parse(JSON.stringify(task)) as CardTask;
-  const checkpoint=async()=>{const log=diagnostics(this.app),context=this.diagnosticContexts.get(task)??{stage:'task-settings' as const,taskId:task.id};const save=()=>this.store.save(task);if(log)await log.run({...context,phase:'save',...this.diagnosticProgress(task,context)},save);else await save();durable=JSON.parse(JSON.stringify(task));};
-  this.operations.set(controller.signal,{settings:JSON.parse(JSON.stringify(this.settings())),audit:async()=>{const log=diagnostics(this.app),context=this.diagnosticContexts.get(task);const ai=JSON.parse(JSON.stringify(task.ai));const save=()=>this.store.save({...durable,ai});if(log)await log.run({...context,stage:context?.stage??'task-settings',phase:'save'},save);else await save();durable.ai=ai;}});
+  const checkpoint=async()=>{const log=diagnostics(this.app),context=this.diagnosticContexts.get(task)??{stage:'task-settings' as const,taskId:task.id};const save=async()=>{const phase=context.phase;context.phase='save';try{await this.store.save(task);}catch(error){throw new TaskPersistenceError(error);}context.phase=phase;};if(log)await log.run({...context,phase:'save',...this.diagnosticProgress(task,context)},save);else await save();durable=JSON.parse(JSON.stringify(task));const live=this.live.get(task.id);if(live){live.saved=this.savedCounts(durable);this.activity(task);}};
+  this.operations.set(controller.signal,{settings:JSON.parse(JSON.stringify(this.settings())),audit:async()=>{const log=diagnostics(this.app),context=this.diagnosticContexts.get(task);const ai=JSON.parse(JSON.stringify(task.ai));const save=async()=>{try{await this.store.save({...durable,ai});}catch(error){throw new TaskPersistenceError(error);}};if(log)await log.run({...context,stage:context?.stage??'task-settings',phase:'save'},save);else await save();durable.ai=ai;}});
   this.diagnosticContexts.set(task,{stage:'task-source',phase:'source',taskId:task.id,operationId:crypto.randomUUID()});
   const started=Date.now();
   try{await this.source(task);if(controller.signal.aborted)throw Error('已停止');this.trace(task,'task-settings');await work(controller.signal,checkpoint);if(controller.signal.aborted)throw Error('已停止');task.error='';task.updatedAt=new Date().toISOString();await checkpoint();}
   catch(error){for(const key of Object.keys(task))if(!Object.prototype.hasOwnProperty.call(durable,key))Reflect.deleteProperty(task,key);Object.assign(task,durable);task.error=String(error).slice(0,3000);const context=this.diagnosticContexts.get(task)!;await diagnostics(this.app)?.record({...context,status:controller.signal.aborted?'stopped':'error',durationMs:Date.now()-started,...this.diagnosticProgress(durable,context),code:diagnosticCode(error,context.phase),...diagnosticDetails(error)});try{await checkpoint();}catch{}throw error;}
-  finally{this.operations.delete(controller.signal);this.running.delete(task.id);}
+  finally{this.operations.delete(controller.signal);this.running.delete(task.id);this.live.delete(task.id);}
  }
  async configure(task:CardTask,preferences:TaskPreferences,focus:string):Promise<void>{await this.action(task,async()=>{this.trace(task,'task-settings');
   if(task.generated.length||task.status!=='draft')throw Error('已生成或开始写入后，整理方式锁定；请新建任务');

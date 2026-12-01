@@ -154,3 +154,30 @@
 .carddesk-task details > summary {padding:6px 0;}
 @media(max-width:600px){.carddesk-task-presets{grid-template-columns:1fr;}.carddesk-task-recent-row{align-items:flex-start;}.carddesk-task-steps{gap:4px;}.carddesk-task-steps li{padding:6px;}}
 .carddesk-task-footer .mod-cta {order:2;}
+
+/* Confirmation workspace only; progressive reading styles stay unchanged. */
+.carddesk-method-layout {display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2fr);gap:24px;margin:18px 0;}
+.carddesk-method-nav {display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--background-modifier-border);padding-right:16px;}
+.carddesk-method-nav button {height:auto;min-height:36px;white-space:normal;text-align:left;justify-content:flex-start;border:0;box-shadow:none;background:transparent;}
+.carddesk-method-nav button[aria-pressed="true"] {background:var(--background-modifier-hover);color:var(--text-accent);font-weight:var(--font-semibold);}
+.carddesk-method-preview {min-width:0;}
+.carddesk-task-notice,.carddesk-task-failures {padding:12px;background:var(--background-secondary);border-radius:var(--radius-s);}
+@media(max-width:600px){.carddesk-method-layout{grid-template-columns:1fr;gap:12px}.carddesk-method-nav{border-right:0;border-bottom:1px solid var(--background-modifier-border);padding:0 0 12px}}
+
+/* Preparation only: one material summary, two choices and a fixed next action. */
+.carddesk-task-modal.carddesk-task-preparing {width:min(740px,94vw);}
+.carddesk-task-preparing .carddesk-prepare-summary {padding:16px;background:var(--background-secondary);border-radius:var(--radius-m);overflow-wrap:anywhere;}
+.carddesk-task-preparing .carddesk-prepare-summary h3 {margin:0 0 8px;font-size:1.15em;}
+.carddesk-task-preparing .carddesk-prepare-summary p {margin-bottom:0;}
+.carddesk-task-preparing .carddesk-prepare-summary .carddesk-task-actions button {background:transparent;box-shadow:none;color:var(--text-muted);}
+.carddesk-task-preparing .carddesk-prepare-home > .carddesk-task-presets {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+@media(max-width:500px){.carddesk-task-preparing .carddesk-prepare-home > .carddesk-task-presets {grid-template-columns:1fr;}}
+
+/* Task status only. Reading cards and their interactions are unaffected. */
+.carddesk-task-status-card {padding:16px;border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);margin:12px 0;}
+.carddesk-task-status-card strong {display:block;font-size:1.15em;}
+.carddesk-task-status-card p {margin:8px 0;}
+.carddesk-task-status-card progress {display:block;width:100%;height:6px;margin:12px 0;accent-color:var(--interactive-accent);}
+.carddesk-task-status-card small {display:block;color:var(--text-muted);}
+.carddesk-task-status-card[data-tone="warning"] {border-color:var(--text-warning,var(--interactive-accent));}
+.carddesk-task-status-card button {margin-top:8px;}

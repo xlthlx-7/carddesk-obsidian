@@ -72,3 +72,17 @@ test('planning override uses an independent output budget while ordinary request
 test('non-stream incomplete and compatible length termination preserve precise safe reason',async()=>{
  const official=new m.ApiAgent(secrets,async()=>({status:200,contentType:'application/json',text:JSON.stringify({status:'incomplete',incomplete_details:{reason:'max_output_tokens'}})}));await assert.rejects(run(official,settings('openai')),e=>e.incompleteReason==='max_output_tokens'&&e.outputTokenLimit===4096);const compatible=new m.ApiAgent(secrets,async r=>{r.onChunk(event({choices:[{delta:{content:'partial'},finish_reason:'length'}]}));return {status:200,contentType:'text/event-stream',text:''};});await assert.rejects(run(compatible),e=>e.incompleteReason==='length');
 });
+
+test('review: compatible refusals are filtered rather than truncated in JSON and SSE',async()=>{
+ const packets=[{kind:'json',value:{choices:[{message:{content:'',refusal:'policy'},finish_reason:'stop'}]}},{kind:'sse',value:{choices:[{delta:{refusal:'policy'}}]}}];
+ for(const p of packets){const agent=new m.ApiAgent(secrets,transport(r=>{if(p.kind==='sse'){r.onChunk(event(p.value));return {status:200,contentType:'text/event-stream',text:''};}return {status:200,contentType:'application/json',text:JSON.stringify(p.value)};}));await assert.rejects(run(agent),error=>m.diagnosticCode(error)==='filtered');}
+});
+
+test('review: official refusals are typed and compatible tool results never look like truncation',async()=>{
+ const refused={status:'completed',output:[{type:'message',content:[{type:'refusal',refusal:'policy'}]}]};await assert.rejects(run(new m.ApiAgent(secrets,transport(()=>({status:200,contentType:'application/json',text:JSON.stringify(refused)}))),settings('openai')),e=>m.diagnosticCode(e)==='filtered');
+ const tool={choices:[{message:{content:'',tool_calls:[{}]},finish_reason:'tool_calls'}]};await assert.rejects(run(new m.ApiAgent(secrets,transport(()=>({status:200,contentType:'application/json',text:JSON.stringify(tool)})))),e=>m.diagnosticCode(e)!=='truncated'&&/未允许的工具/.test(e.message));
+});
+
+test('official and compatible chat receive open discussion instructions; subsequent material requests stay strict',async()=>{
+ for(const kind of ['openai','compatible']){const seen=[],agent=new m.ApiAgent(secrets,transport(r=>{seen.push(kind==='openai'?r.body.instructions:r.body.messages[0].content);return kind==='openai'?{status:200,contentType:'application/json',text:JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'示例回答'}]}]})}:response();}));await run(agent,settings(kind),{purpose:'discussion'});await run(agent,settings(kind));assert.match(seen[0],/允许使用通用知识/);assert.match(seen[0],/补充知识与推测/);assert.match(seen[0],/不声称已查证外部来源/);assert.ok(!seen[0].includes('仅处理用户明确提供的材料'));assert.match(seen[1],/仅处理用户明确提供的材料/);assert.ok(!seen[1].includes('允许使用通用知识'));for(const s of seen)assert.match(s,/不执行工具、不访问文件、不改笔记/);}
+});

@@ -1,3 +1,5 @@
+import {DoclingComponents} from './docling-components';
+import {ComponentsModal} from './component-modal';
 import {installDiagnostics,exportDiagnostics} from './diagnostics';
 import {VaultInstallerModal} from './vault-installer-modal';
 import {ReadingRecordsModal} from './reading-records';
@@ -24,7 +26,7 @@ export default class CarddeskPlugin extends Plugin {
  private store!:PathStore;
  private agent!:AgentState;
  private tasks!:CardTaskEngine;
- private materials!:MaterialImports;
+ private materials!:MaterialImports;private components!:DoclingComponents;
  private secrets!:AgentSecrets;
  async onload():Promise<void>{
   this.store=new PathStore(data=>this.saveData(data),error=>new Notice('接页保存失败（原数据未主动覆盖）：'+String(error)));
@@ -55,10 +57,12 @@ export default class CarddeskPlugin extends Plugin {
   });
   const safe=(work:()=>Promise<unknown>)=>{void work().catch(error=>new Notice('接页：'+String(error)));};
   this.tasks=new CardTaskEngine(this.app,new CardTaskStore(this.app),modelAgent,()=>this.agent.settings);
+  this.components=new DoclingComponents(undefined,()=>({proxyMode:this.agent.settings.api?.proxyMode,proxyUrl:this.agent.settings.api?.proxyUrl}));
   this.materials=new MaterialImports(this.app,modelAgent,()=>this.agent.settings);
   let taskModal:CardTaskModal|null=null;
-  const openTasks=(file?:TFile)=>{if(taskModal){new Notice('知识整理窗口已打开，请先完成或关闭当前窗口');return;}taskModal=new CardTaskModal(this.app,this.tasks,async f=>{const existing=this.app.workspace.getLeavesOfType(VIEW_TYPE).find(leaf=>{if(!(leaf.view instanceof ReadingView))return false;const s=leaf.view.snapshot();return s?.nodes.find(n=>n.nodeId===s.rootNodeId)?.filePath===f.path;});if(existing)await this.app.workspace.revealLeaf(existing);else await (await this.newView()).openRoot(f);},()=>{taskModal=null;},file,this.materials);taskModal.open();};
+  const openTasks=(file?:TFile,entry:'standard'|'book'='standard')=>{if(taskModal){new Notice('知识整理窗口已打开，请先完成或关闭当前窗口');return;}taskModal=new CardTaskModal(this.app,this.tasks,async f=>{const existing=this.app.workspace.getLeavesOfType(VIEW_TYPE).find(leaf=>{if(!(leaf.view instanceof ReadingView))return false;const s=leaf.view.snapshot();return s?.nodes.find(n=>n.nodeId===s.rootNodeId)?.filePath===f.path;});if(existing)await this.app.workspace.revealLeaf(existing);else await (await this.newView()).openRoot(f);},()=>{taskModal=null;},file,this.materials,this.components,entry);taskModal.open();};
   const organize=()=>openTasks();
+  this.addCommand({id:'open-book-card-tasks',name:'书籍 / 长文档拆卡',callback:()=>openTasks(undefined,'book')});
   this.addCommand({id:'open-card-tasks',name:'整理材料为卡片',callback:organize});
   this.addCommand({id:'split-current-note',name:'整理当前材料（快捷）',checkCallback:checking=>{const file=currentFile();if(!advanced()||!file||!supportedMaterial(file.extension))return false;if(!checking)openTasks(file);return true;}});
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{if(file instanceof TFile&&supportedMaterial(file.extension))menu.addItem(item=>item.setTitle('拆成知识卡片').setIcon('layers').onClick(()=>openTasks(file)));}));
@@ -112,6 +116,7 @@ export default class CarddeskPlugin extends Plugin {
   let installerModal:VaultInstallerModal|null=null;
   const openInstaller=()=>{if(installerModal){new Notice('多库安装窗口已打开');return;}installerModal=new VaultInstallerModal(this.app,this.manifest.dir,()=>{installerModal=null;});installerModal.open();};
   this.addSettingTab(new ChatSettingsTab(this.app,this,()=>this.agent.settings,async settings=>{const previous=this.agent.settings;this.agent.settings=settings;try{await persist();}catch(e){this.agent.settings=previous;throw e;}},{diagnostics:()=>safe(async()=>{const path=await exportDiagnostics(this.app);new Notice('故障报告已导出：'+path);}),installer:openInstaller,enabled:advanced,saveEnabled:v=>this.store.setAdvancedCommands(v),tools:[
+   {name:'本地文档解析组件',description:'查看多个Vault共用的Docling组件状态，按需下载、停止或重试；不读取材料。',run:()=>new ComponentsModal(this.app,this.components).open()},
    {name:'导出 Agent 说明',description:'供外部 Codex / Claude Code 等工具拆卡使用。插件内整理不需要导出。',run:exportInstructions},
    {name:'检查 Agent 卡片包',description:'校验外部 Agent 生成的文件包，检查后再打开阅读入口。',run:checkPackage},
    {name:'整理旧卡片属性',description:'先打开旧卡；预览把 Sources / Raw / Updated 移入顶部属性，确认后备份并转换。',run:migrateCurrent},
@@ -131,5 +136,5 @@ export default class CarddeskPlugin extends Plugin {
  }
  private async newView():Promise<ReadingView>{const leaf=this.app.workspace.getLeaf('tab');await leaf.setViewState({type:VIEW_TYPE,active:true});return leaf.view as ReadingView;}
  private async openSnapshot(s:Snapshot):Promise<void>{await (await this.newView()).restore(s);}
- onunload():void {this.secrets?.dispose();this.tasks?.stopAll();this.materials?.stopAll();this.app.workspace.detachLeavesOfType(CHAT_VIEW_TYPE);this.app.workspace.detachLeavesOfType(VIEW_TYPE);void this.store.flush().catch(()=>{});}
+ onunload():void {this.secrets?.dispose();this.tasks?.stopAll();this.materials?.stopAll();this.components?.stop();this.app.workspace.detachLeavesOfType(CHAT_VIEW_TYPE);this.app.workspace.detachLeavesOfType(VIEW_TYPE);void this.store.flush().catch(()=>{});}
 }

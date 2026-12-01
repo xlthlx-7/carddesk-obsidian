@@ -16,3 +16,7 @@ test('optional discussion card anchor persists; unsafe anchors are rejected',()=
  const state=defaultAgentState();state.sessions=[session()];state.sessions[0].cardPath='卡片.md';assert.equal(validateAgentState(state).sessions[0].cardPath,'卡片.md');
  state.sessions[0].cardPath='../private.md';assert.throws(()=>validateAgentState(state));
 });
+
+test('chat context invites expansion while retaining exact completed history and source separation',()=>{
+ const s=session(),prompt=conversationPrompt(s),payload=JSON.parse(prompt.split('\n').at(-1));assert.match(prompt,/卡片是讨论起点，不限定回答范围/);assert.match(prompt,/区分笔记依据、补充知识与推测/);assert.ok(!prompt.includes('仅回答最后的问题'));assert.deepEqual(payload,s.messages.filter(m=>m.status==='complete').map(m=>({role:m.role,text:m.text,...(m.contexts?{context:m.contexts}:{})})));assert.equal(s.messages.length,3);
+});

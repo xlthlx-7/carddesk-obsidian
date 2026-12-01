@@ -86,3 +86,7 @@ test('API chat freezes the selected service before reading contexts and persists
  let request;const {view,state}=setup({run:async r=>{request=r;r.onMetadata({kind:'compatible',endpoint:'https://api.example/v1',model:'model-a',usage:{inputTokens:2,outputTokens:1}});return 'API回答';}});state.settings={codexPath:'',model:'model-a',cards:'Cards/Chat',connection:'compatible',api:{baseUrl:'https://api.example/v1',keyRef:'key-reference',visionModel:'',images:false,timeoutMs:180000,maxOutputTokens:4096}};
  await view.onOpen();await view.setContext('原卡.md',[]);view.app.vault.read=async()=>{state.settings.model='model-b';return '正文';};view.input='问题';await view.send();assert.equal(request.settings.model,'model-a');assert.equal(state.sessions[0].messages[1].provider.model,'model-a');assert.match(view.contentEl.textContent,/model-a/);await view.onClose();
 });
+
+test('sending and retrying a card discussion explicitly selects discussion scope',async()=>{
+ const requests=[];let failed=true;const {view}=setup({run:async r=>{requests.push(r);if(failed)throw Error('模拟失败');return '补充知识示例';}});await view.onOpen();await view.setContext('原卡.md',[]);view.input='请发散举例';await view.send();failed=false;await view.retry();assert.equal(requests.length,2);for(const r of requests){assert.equal(r.purpose,'discussion');assert.match(r.prompt,/不限定回答范围/);}await view.onClose();
+});

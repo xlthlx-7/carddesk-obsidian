@@ -1,5 +1,7 @@
 # 接页 Carddesk · Obsidian 插件
 
+**[查看产品介绍与宣传视频](https://xlthlx-7.github.io/carddesk-obsidian/)**
+
 当前开发构建 **0.5.0** 支持直接配置 OpenAI 官方 API / OpenAI 兼容接口，并包含插件内知识整理任务：[操作说明](docs/MATERIAL_TASK_GUIDE.md) · [开发计划](docs/PLAN_0.5.0.md)。已发布版本仍为 0.4.0。
 
 0.4.0 已有能力：在卡片中渐进阅读，向 Codex 提问，再把有价值的回答整理为关联卡片。保持原有嵌套布局、内链原地展开、多分支、收起与返回上层。
